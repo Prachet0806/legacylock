@@ -8,7 +8,7 @@ from config import get_settings
 from deps import get_db, require_owner
 from models import HeartbeatConfig, User, Vault, VaultStatus
 from services.audit import record_audit
-from services.outbox import cancel_warnings
+from services.outbox import cancel_warnings, utc
 from services.recovery_readiness import require_release_ready
 from services.trigger_service import lock_status
 
@@ -105,6 +105,16 @@ def save_heartbeat(
     if vs.state == "triggered":
         raise HTTPException(409, "Released vaults cannot be rearmed")
     cfg = _get_or_create_heartbeat_config(db, vault.id)
+    armed = vs.armed if data.armed is None else data.armed
+    if (
+        armed
+        and cfg.last_check_in
+        and utc(cfg.last_check_in) + timedelta(days=data.interval_days + data.grace_days)
+        <= datetime.now(UTC)
+    ):
+        raise HTTPException(
+            409, "This schedule has already run out since your last check-in. Check in first."
+        )
     cfg.interval_days = data.interval_days
     cfg.grace_days = data.grace_days
     cfg.updated_at = datetime.now(UTC)

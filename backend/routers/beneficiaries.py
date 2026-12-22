@@ -54,12 +54,6 @@ class BeneficiaryOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class InviteOut(BaseModel):
-    beneficiary_id: int
-    invitation_link: str
-    expires_at: str | None
-
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -88,11 +82,6 @@ def _check_share_in_range(vault: Vault, idx: int) -> None:
     _, n = _policy(vault)
     if idx < 1 or idx > n:
         raise HTTPException(status_code=422, detail=f"share_index must be between 1 and {n}")
-
-
-def _generate_invitation_hash() -> str:
-    """Generate a secure invitation token (raw, returned in link)."""
-    return secrets.token_urlsafe(32)
 
 
 def _store_invitation(beneficiary: Beneficiary) -> str:

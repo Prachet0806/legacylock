@@ -4,7 +4,6 @@ Uses Resend for email.
 Falls back to logging when credentials are not configured.
 """
 
-import html as _html
 import logging
 from dataclasses import dataclass
 
@@ -74,51 +73,3 @@ def _email_config() -> tuple[str, str]:
             _os.environ.get("RESEND_API_KEY", ""),
             _os.environ.get("NOTIFICATION_EMAIL_FROM", "noreply@legacylock.app"),
         )
-
-
-def _redact(value: str) -> str:
-    if "@" in value and len(value) > 3:
-        user, _, domain = value.partition("@")
-        return f"{user[:2]}***@{domain}"
-    if len(value) > 4:
-        return f"{value[:2]}***{value[-2:]}"
-    return "***"
-
-
-async def send_email(to: str, subject: str, body: str, html_body: str | None = None) -> bool:
-    """Send an email via Resend. Returns True on success."""
-    api_key, email_from = _email_config()
-    if not api_key:
-        from config import get_settings
-
-        logger.info("Email suppressed: credentials unavailable (content omitted)")
-        return get_settings().environment != "production"
-
-    try:
-        import httpx
-
-        payload: dict = {
-            "from": email_from,
-            "to": [to],
-            "subject": subject,
-            "text": body,
-            "html": html_body if html_body is not None else f"<pre>{_html.escape(body)}</pre>",
-        }
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            res = await client.post(
-                "https://api.resend.com/emails",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-        if res.status_code in (200, 201, 202):
-            logger.info("Email sent subject=%s", subject)
-            return True
-        else:
-            logger.error("Resend error %s", res.status_code)
-            return False
-    except Exception:
-        logger.exception("Failed to send email")
-        return False

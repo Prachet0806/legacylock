@@ -108,13 +108,6 @@ class MessageDetail(BaseModel):
 
 
 # Crypto Material Schemas
-class VMKMeta(BaseModel):
-    version: int
-    algorithm: str
-    salt: str
-    iterations: int
-
-
 class CryptoMaterialResponse(BaseModel):
     wrapped_vmk: str | None
     vmk_crypto_version: int | None
@@ -200,13 +193,6 @@ def validate_message(ciphertext, wrapped_mek, metadata):
     _require_b64(metadata["iv"], "iv", 12)
     if len(base64.b64decode(metadata["iv"], validate=True)) != 12:
         raise HTTPException(422, "IV must encode 12 bytes")
-
-
-# Exact KDF contract per crypto version — clients may not negotiate weaker
-# work factors. Add a v2 entry here (and only here) to rotate parameters.
-KDF_CONTRACTS: dict[int, dict[str, object]] = {
-    1: {"algorithm": "PBKDF2-SHA256", "iterations": 600_000, "salt_bytes": 16},
-}
 
 
 # ---------------------------------------------------------------------------
@@ -520,16 +506,6 @@ def save_crypto_material(
     record_audit(db, vault.id, "owner", current_user.id, "vault.rewrap", {})
     db.commit()
     return {"message": "Wrapping bundle updated", "material_revision": vault.material_revision}
-
-
-def _valid_generation(g: str | None) -> bool:
-    if not g or len(g) != 32:
-        return False
-    try:
-        int(g, 16)
-        return True
-    except ValueError:
-        return False
 
 
 @router.get("/recovery-policy", response_model=RecoveryPolicyResponse)

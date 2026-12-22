@@ -245,9 +245,9 @@ def test_rate_limit_does_not_match_fake_login_path() -> None:
     from middleware.rate_limiter import RateLimiterMiddleware
 
     limiter = RateLimiterMiddleware(None)
-    assert limiter._limits_for("/auth/login") == ((5, 60), "/auth/login")
-    assert limiter._limits_for("/auth/loginanything") != ((5, 60), "/auth/login")
-    assert limiter._limits_for("/auth/login/anything") != ((5, 60), "/auth/login")
+    assert limiter._limits_for("/auth/login") == ((30, 300), "/auth/login")
+    assert limiter._limits_for("/auth/loginanything") != ((30, 300), "/auth/login")
+    assert limiter._limits_for("/auth/login/anything") != ((30, 300), "/auth/login")
     assert limiter._limits_for("/beneficiaries/17/invite") == (
         (10, 100),
         "/beneficiaries/{id}/invite",

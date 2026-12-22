@@ -56,7 +56,7 @@ services:
         # Include legacylock-backend.onrender.com and any configured API hostname.
         sync: false
       - key: TRUSTED_PROXIES
-        # Verified proxy CIDRs only; blank is allowed if none are configured.
+        # Verified proxy CIDRs only. While blank, all visitors share one set of rate limits.
         sync: false
       - key: HEARTBEAT_ENABLED
         value: "true"

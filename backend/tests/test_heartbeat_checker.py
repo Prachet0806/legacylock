@@ -5,7 +5,7 @@ from typing import Any, cast
 
 from sqlalchemy.orm import Session
 
-from models import HeartbeatConfig, NotificationLog, User, Vault, VaultStatus
+from models import BusinessEvent, HeartbeatConfig, NotificationLog, User, Vault, VaultStatus
 from services.auth import hash_password
 
 
@@ -66,6 +66,19 @@ def _seed_status(db, vault_id, state: str = "active", grace_started_days_ago: in
     db.add(vs)
     db.commit()
     return vs
+
+
+def _seed_first_warning(db: Session, vault_id: int) -> None:
+    db.add(
+        BusinessEvent(
+            id="first-warning",
+            vault_id=vault_id,
+            kind="grace_first",
+            revision=0,
+            created_at=datetime.now(UTC) - timedelta(days=7),
+        )
+    )
+    db.commit()
 
 
 def _seed_release_readiness(db: Session, vault: Vault) -> None:
@@ -214,6 +227,7 @@ class TestHeartbeatCheckerTriggered:
         _seed_release_readiness(db, vault)
         _seed_config(db, vault.id, 30, 7, 100)
         _seed_status(db, vault.id, "grace", grace_started_days_ago=8)
+        _seed_first_warning(db, vault.id)
         result = check_heartbeat(db)
         assert result == [f"vault_{vault.id}_triggered"]
 
@@ -225,6 +239,7 @@ class TestHeartbeatCheckerTriggered:
         _seed_release_readiness(db, vault)
         _seed_config(db, vault.id, 30, 7, 100)
         _seed_status(db, vault.id, "grace", grace_started_days_ago=8)
+        _seed_first_warning(db, vault.id)
         check_heartbeat(db)
         vs = db.query(VaultStatus).filter(VaultStatus.vault_id == vault.id).first()
         assert vs.state == "triggered"

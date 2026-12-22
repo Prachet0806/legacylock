@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 
-for(const [path,confirmation] of [["/access/login","Confirm sign-in"],["/access/invite","Accept invitation"],["/verify-email","Confirm email verification"]]) {
+for(const [path,confirmation] of [["/access/login","Confirm sign-in"],["/access/invite","Accept invitation"],["/verify-email","Confirm email verification"],["/reset-password","Set new password"]]) {
   test(`${path} handles an incoming fragment while already open, without consuming it through GET`,async({page})=>{
     let consumes=0;
     page.on("request",req=>{if(req.method()==="POST")consumes++;});

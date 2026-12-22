@@ -12,6 +12,8 @@ Base path: none (routers register unversioned: `/auth`, `/vault`,
 POST /auth/login
 POST /auth/logout
 GET  /auth/me
+POST /auth/password-reset/request
+POST /auth/password-reset/confirm
 ```
 
 ## Vault Messages

@@ -38,18 +38,6 @@ function categoryLabel(c: string): string {
 
 function SecretViewer({ label, text, onClose }: { label: string; text: string; onClose: () => void }) {
   const [revealed, setRevealed] = useState(false);
-  const [locked, _setLocked] = useState(false);
-  if (locked) {
-    return (
-      <Modal title={label} onClose={onClose}>
-        <div className="flex flex-col items-center gap-3 py-6 text-center">
-          <Lock className="h-8 w-8 text-muted" />
-          <p className="text-sm text-muted">Secret locked.</p>
-          <button type="button" className="btn-ghost text-sm" onClick={onClose}>Close</button>
-        </div>
-      </Modal>
-    );
-  }
   if (!revealed) {
     return (
       <Modal title={label} onClose={onClose}>

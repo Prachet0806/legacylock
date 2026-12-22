@@ -149,6 +149,7 @@ export default function LoginPage() {
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <label className="label !mb-0" htmlFor="password">Password</label>
+                <Link className="text-xs text-muted underline" href="/reset-password">Forgot password?</Link>
               </div>
               <div className="relative">
                 <input

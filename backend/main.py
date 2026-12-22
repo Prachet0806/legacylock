@@ -147,13 +147,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     _validate_signing_keys()
     if settings.environment == "production":
         # Deployment discipline: X-Forwarded-For is trusted ONLY via
-        # TRUSTED_PROXIES. An empty list behind a proxy makes client IPs
-        # (and rate-limit buckets) attacker-controlled — warn loudly.
+        # TRUSTED_PROXIES. An empty list behind a proxy puts every visitor
+        # in the same rate-limit buckets — warn loudly.
         if not settings.trusted_proxy_list():
             logger.warning(
-                "TRUSTED_PROXIES empty in production: X-Forwarded-For ignored, "
-                "rate limiting uses direct peer IP; set TRUSTED_PROXIES if behind "
-                "Caddy/Cloudflare"
+                "TRUSTED_PROXIES empty in production: X-Forwarded-For ignored; behind a proxy "
+                "all visitors share one address and one set of rate limits"
             )
         if not settings.resend_api_key:
             logger.error("STARTUP_CHECK_FAILED check=mail_provider_config error_type=MissingValue")

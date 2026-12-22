@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def prepare():
-    from tests.conftest import prepare_release_ready_vault
+    from tests.conftest import prepare_release_ready_vault, record_first_warning
 
     prepare_release_ready_vault()
     with SessionLocal() as db:
@@ -38,7 +38,8 @@ def prepare():
             )
         )
         db.commit()
-        return vid
+    record_first_warning(vid)
+    return vid
 
 
 def test_checkin_commits_before_waiting_releaser(client, auth, monkeypatch):

@@ -16,7 +16,7 @@ class VaultStatus(Base):
     armed = Column(Boolean, nullable=False, default=False, server_default="false")
     episode = Column(Integer, nullable=False, default=0, server_default="0")
     # Recovery policy is a versioned crypto constant (Shamir 2-of-3 for v1),
-    # not per-row data — see frontend Shamir + KDF_CONTRACTS.
+    # not per-row data — see frontend/lib/shamir.ts.
     grace_started_at = Column(DateTime(timezone=True), nullable=True)
     triggered_at = Column(DateTime(timezone=True), nullable=True)
     trigger_reason = Column(String(50), nullable=True)

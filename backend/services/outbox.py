@@ -18,6 +18,11 @@ from sqlalchemy.sql.elements import ColumnElement
 from config import get_settings
 from models import Beneficiary, BusinessEvent, DeliveryAttempt, DeliveryJob, VaultStatus
 
+# The provider ignores a repeated idempotency key for 24 hours, so retries stop before that.
+# Release notices go on for a week: a possible duplicate is better than no notice.
+RETRY_WINDOW = timedelta(hours=23)
+RELEASE_RETRY_WINDOW = timedelta(days=7)
+
 
 def utc(value):
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value
@@ -208,8 +213,9 @@ async def deliver_one(job_id, token, session_factory):
             return
         ben = db.get(Beneficiary, job.beneficiary_id) if job.beneficiary_id else None
         now = datetime.now(UTC)
-        if job.attempts > 1 and now - utc(job.created_at) > timedelta(hours=23):
-            job.state, job.last_error, job.claim_token = "DEAD", "provider_window_reconcile", None
+        window = RELEASE_RETRY_WINDOW if business.kind == "released" else RETRY_WINDOW
+        if job.attempts > 1 and now - utc(job.created_at) > window:
+            job.state, job.last_error, job.claim_token = "DEAD", "retry_window_expired", None
             db.commit()
             return
         obsolete = job.beneficiary_id and (not ben or ben.contact_revision != job.contact_revision)
@@ -266,7 +272,7 @@ async def deliver_one(job_id, token, session_factory):
                 result.provider_id,
                 None,
             )
-        elif not result.retryable or job.attempts >= 8:
+        elif not result.retryable:
             job.state = "DEAD"
         else:
             job.state = "RETRY_WAIT"

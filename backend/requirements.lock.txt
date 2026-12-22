@@ -2,7 +2,7 @@
 alembic==1.20.0
 annotated-doc==0.0.5
 annotated-types==0.8.0
-anyio==4.15.1
+anyio==4.16.0
 argon2-cffi==25.1.0
 argon2-cffi-bindings==26.1.0
 boolean.py==5.0
@@ -18,7 +18,7 @@ defusedxml==0.7.1
 dnspython==2.9.2
 email-validator==2.3.0
 fastapi==0.143.0
-filelock==4.2.1
+filelock==4.3.0
 greenlet==3.5.6
 h11==0.16.0
 httpcore==1.0.9
@@ -33,7 +33,7 @@ markdown-it-py==4.2.0
 MarkupSafe==3.0.4
 mdurl==0.1.2
 msgpack==1.2.4
-mypy==1.20.2
+mypy==2.4.1
 mypy_extensions==1.2.0
 opentelemetry-api==1.45.2
 packageurl-python==0.17.6
@@ -45,10 +45,10 @@ pip_audit==2.10.1
 platformdirs==4.13.0
 pluggy==1.6.0
 psycopg==3.3.6
-py-serializable==2.1.0
+py-serializable==2.2.0
 pycparser==3.11
 pydantic==2.14.0
-pydantic-settings==2.16.2
+pydantic-settings==2.16.3
 pydantic_core==2.50.0
 Pygments==2.21.0
 PyJWT==2.15.1
@@ -56,7 +56,6 @@ pyparsing==3.3.3
 pytest==9.1.1
 pytest-asyncio==1.4.1.post1
 python-dotenv==1.2.4
-python-multipart==0.0.33
 PyYAML==6.0.3
 requests==2.34.2
 rich==15.0.0

@@ -35,3 +35,17 @@ export async function resendVerification(email: string): Promise<{ message: stri
     body: JSON.stringify({ email }),
   });
 }
+
+export async function requestPasswordReset(email: string): Promise<{ message: string }> {
+  return publicFetch<{ message: string }>("/auth/password-reset/request", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function confirmPasswordReset(token: string, password: string): Promise<{ message: string }> {
+  return publicFetch<{ message: string }>("/auth/password-reset/confirm", {
+    method: "POST",
+    body: JSON.stringify({ token, password }),
+  });
+}

@@ -1,14 +1,6 @@
 // Beneficiary-session API wrappers — cookie-only, never owner refresh.
-import { beneficiaryFetch, publicFetch, sessionChanged } from "./transport";
+import { beneficiaryFetch, sessionChanged } from "./transport";
 
-export const acceptInvite = (hash: string) => {
-  sessionChanged();
-  return publicFetch<{ beneficiary_id: number }>("/access/invitation/accept", {method:"POST",body:JSON.stringify({token:hash})}).finally(sessionChanged);
-};
-export const getInviteStatus = (hash: string) =>
-  publicFetch<{ invitation_status: string; is_expired: boolean }>(
-    "/access/invitation/status", {method:"POST",body:JSON.stringify({token:hash})},
-  );
 export const getAccessStatus = () =>
   beneficiaryFetch<{
     beneficiary_id: number;

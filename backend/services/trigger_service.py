@@ -4,12 +4,17 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from config import get_settings
 from models import Beneficiary, BusinessEvent, HeartbeatConfig, User, Vault, VaultStatus
 from services.audit import record_audit
 from services.outbox import cancel_warnings, enqueue, event, utc
 from services.recovery_readiness import release_ready, require_release_ready
+
+# shortcut: counts from when the warning is queued, not delivered; use provider delivery
+# events if an email outage longer than this must also postpone a release.
+WARNING_NOTICE = timedelta(days=1)
 
 
 def lock_status(db, vault_id):
@@ -88,7 +93,7 @@ def trigger_vault(db, vault_id, reason, now=None, actor_type="system", actor_id=
         cfg = db.query(HeartbeatConfig).filter_by(vault_id=vault_id).populate_existing().first()
         if not cfg or not cfg.last_check_in or not vs.armed or vs.state != "grace":
             return vs, True
-        if now < utc(cfg.last_check_in) + timedelta(days=cfg.interval_days + cfg.grace_days):
+        if now < release_deadline(db, vs, cfg, now):
             return vs, True
     return release_locked(db, vs, reason, now, actor_type, actor_id)
 
@@ -111,46 +116,81 @@ def move_to_grace(db, vault_id, now=None):
     return vs, False
 
 
-def stage_warning(db, vs, cfg, now):
-    end = utc(cfg.last_check_in) + timedelta(days=cfg.interval_days + cfg.grace_days)
-    remaining = (end - now).total_seconds()
-    if remaining <= 0:
+def first_warning_at(db: Session, vs: VaultStatus) -> datetime | None:
+    sent = (
+        db.query(BusinessEvent.created_at)
+        .filter_by(vault_id=vs.vault_id, kind="grace_first", revision=vs.episode)
+        .scalar()
+    )
+    return utc(sent) if sent else None
+
+
+def release_deadline(db: Session, vs: VaultStatus, cfg: HeartbeatConfig, now: datetime) -> datetime:
+    """End of grace, but never less than WARNING_NOTICE after this episode's first warning."""
+    end: datetime = utc(cfg.last_check_in) + timedelta(days=int(cfg.interval_days + cfg.grace_days))
+    return max(end, (first_warning_at(db, vs) or now) + WARNING_NOTICE)
+
+
+def stage_blocked_notice(db: Session, vs: VaultStatus, cfg: HeartbeatConfig) -> None:
+    """Tell the owner once per missed check-in that an armed vault cannot release."""
+    revision = utc(cfg.last_check_in).toordinal()
+    if (
+        db.query(BusinessEvent.id)
+        .filter_by(vault_id=vs.vault_id, kind="release_blocked", revision=revision)
+        .first()
+    ):
         return
-    elapsed = (now - utc(vs.grace_started_at)).total_seconds() / 86400
-    kinds = ["grace_first"]
-    if elapsed >= 3 and cfg.grace_days > 3:
-        kinds.append("grace_second")
-    if remaining <= 86400:
-        kinds.append("grace_final")
+    owner = (
+        db.query(User).join(Vault, Vault.user_id == User.id).filter(Vault.id == vs.vault_id).one()
+    )
+    enqueue(
+        db,
+        event(db, vs.vault_id, "release_blocked", revision),
+        f"owner:{owner.id}",
+        owner.email,
+        "LegacyLock — Your vault cannot be released",
+        "Your check-in is overdue, but automatic release is blocked because the recovery setup "
+        "is incomplete. The people you trust will not get access until you fix it. Complete the "
+        f"steps at {get_settings().frontend_origin()}/settings/security and then check in.",
+    )
+
+
+def stage_warning(db, vs, cfg, now):
+    end = release_deadline(db, vs, cfg, now)
+    first = first_warning_at(db, vs)
+    if first is None:
+        kind = "grace_first"
+    elif end - now <= timedelta(days=1) and now - first >= timedelta(hours=12):
+        kind = "grace_final"
+    elif now - first >= timedelta(days=3):
+        kind = "grace_second"
+    else:
+        return
+    if (
+        db.query(BusinessEvent.id)
+        .filter_by(vault_id=vs.vault_id, kind=kind, revision=vs.episode)
+        .first()
+    ):
+        return
     vault = db.get(Vault, vs.vault_id)
     owner = db.get(User, vault.user_id)
-    for kind in kinds:
-        if (
-            db.query(BusinessEvent.id)
-            .filter_by(vault_id=vs.vault_id, kind=kind, revision=vs.episode)
-            .first()
-        ):
-            continue
-        business = event(db, vs.vault_id, kind, vs.episode)
-        text = (
-            f"Check-in is overdue. The release deadline is {end.isoformat()}. "
-            "The owner can cancel release by checking in before that deadline. "
-            "Shares remain where you stored them."
-        )
+    business = event(db, vs.vault_id, kind, vs.episode)
+    business.created_at = now  # release_deadline() compares it with the caller's clock
+    text = (
+        f"Check-in is overdue. The release deadline is {end.isoformat()}. "
+        "The owner can cancel release by checking in before that deadline. "
+        "Shares remain where you stored them."
+    )
+    enqueue(db, business, f"owner:{owner.id}", owner.email, "LegacyLock — Check-in overdue", text)
+    for ben in (
+        db.query(Beneficiary).filter_by(vault_id=vs.vault_id, invitation_status="accepted").all()
+    ):
         enqueue(
-            db, business, f"owner:{owner.id}", owner.email, "LegacyLock — Check-in overdue", text
+            db,
+            business,
+            f"beneficiary:{ben.id}",
+            ben.email,
+            "LegacyLock — Release deadline approaching",
+            text,
+            beneficiary=ben,
         )
-        for ben in (
-            db.query(Beneficiary)
-            .filter_by(vault_id=vs.vault_id, invitation_status="accepted")
-            .all()
-        ):
-            enqueue(
-                db,
-                business,
-                f"beneficiary:{ben.id}",
-                ben.email,
-                "LegacyLock — Release deadline approaching",
-                text,
-                beneficiary=ben,
-            )

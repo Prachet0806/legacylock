@@ -1,7 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
-import { Info, Lock, LockOpen, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Info, Lock, LockOpen, ShieldCheck } from "lucide-react";
 import { clsx } from "clsx";
 
 export function VaultLockIndicator({ unlocked, recoveryReady = null, heartbeatActive = null, onLock }: {
@@ -61,6 +62,22 @@ export function VaultLockIndicator({ unlocked, recoveryReady = null, heartbeatAc
         </>
       )}
     </div>
+  );
+}
+
+export function ReleaseBlockedNotice() {
+  return (
+    <section className="surface-lg mt-4 !border-danger/50" role="alert">
+      <h2 className="flex items-center gap-2 font-semibold text-danger">
+        <AlertTriangle className="h-4 w-4 shrink-0" />
+        Automatic release is blocked
+      </h2>
+      <p className="mt-2 text-sm leading-relaxed">
+        Your recovery setup is incomplete, so your trusted people will not get access if you stop checking in.
+        You also cannot check in until it is fixed.
+      </p>
+      <Link className="btn-secondary mt-4" href="/settings/security">Fix recovery setup</Link>
+    </section>
   );
 }
 

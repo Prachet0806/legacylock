@@ -132,4 +132,4 @@ Security-sensitive audit events carry request_id + IP for HTTP↔audit↔log tra
 - **Beneficiary compromise:** ciphertext fetch requires TRIGGERED + accepted status + valid session; shares reconstruct only client-side with exact-k + generation binding.
 - **Token theft:** short-lived access is family/epoch revocable; refresh is hash-stored and single-use for both roles. Fresh beneficiary identity relies on mailbox control, independently of separately held shares.
 - **Notification provider compromise:** recipients, notification metadata and authentication links are exposed to the provider; encrypted vault content, passphrases and recovery shares are not sent in notices.
-- **Two secrets:** the login password authenticates; the vault passphrase decrypts. Password reset (if ever added) must not imply vault recovery.
+- **Two secrets:** the login password authenticates; the vault passphrase decrypts. Password reset changes the login password only and must not imply vault recovery.

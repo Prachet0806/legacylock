@@ -48,7 +48,7 @@ The intended use recorded for this project is real user data and non-commercial.
 | `DELIVERY_PAYLOAD_KEY_ID`, `DELIVERY_PAYLOAD_KEYS` | Current version and secret JSON ring of retained older versions; do not retire a version with live/retained payloads |
 | `ALLOWED_ORIGINS`, `FRONTEND_URL` | Exact application HTTPS origin; no wildcard or `null` |
 | `ALLOWED_HOSTS` | Actual API hostnames, including platform health/rewrite host |
-| `TRUSTED_PROXIES` | Verified direct-peer and forwarding-chain CIDRs only. Start Uvicorn with `--no-proxy-headers`; the application owns trust parsing |
+| `TRUSTED_PROXIES` | Verified direct-peer and forwarding-chain CIDRs only. If it is blank or incomplete behind a proxy, all visitors share one address and one set of address limits; sign-in attempts are then still limited per account. Start Uvicorn with `--no-proxy-headers`; the application owns trust parsing |
 | `BACKGROUND_IN_API` | `false` with the separate worker |
 | `DB_POOL_SIZE`, `DB_MAX_OVERFLOW`, `DB_POOL_TIMEOUT` | Bounded SQLAlchemy connections against the selected Neon compute's direct connection limit; defaults 3, 0, 10 seconds per process; verify total API plus worker connection usage |
 | `MAX_BENEFICIARIES_PER_VAULT`, `MAX_MESSAGES_PER_VAULT` | Admission limits, defaults 25 and 100; tune only after hosted capacity measurement |
@@ -84,6 +84,10 @@ This path assumes the Neon database is empty. If vault data is later imported fr
 
 ### Monitoring and release gates
 
-`/health` proves process liveness; `/readyz` proves database connectivity. Restricted `/operations/recovery` distinguishes stale/error checkpoints, release holds, overdue jobs, expired leases, dead letters, pending-release lag and recent provider attempt outcomes. Recovery degradation must alert without taking owner check-in routes offline. Configure monitor authorization privately and verify an actual alert recipient; configuration documents are not evidence that alerts are wired.
+`/health` proves process liveness; `/readyz` proves database connectivity. Restricted `/operations/recovery` distinguishes stale/error checkpoints, release holds, overdue jobs, expired leases, dead letters, pending-release lag and recent provider attempt outcomes. Recovery degradation must alert without taking owner check-in routes offline.
+
+**Failed emails:** Release notices are retried for seven days and other emails for 23 hours. After that, or after a permanent provider error, the email is `DEAD` and `/operations/recovery` stays degraded. Fix the cause, then run `python ops.py --requeue-dead` from `backend/` with the production `DATABASE_URL`. It retries each failed email whose content is still stored (30 days) and whose link has not expired. A recipient can get the same email twice. It does not touch emails that a restore or legacy import set aside for review. After you have handled what remains, `python ops.py --dismiss-dead` cancels it for good and clears the alarm.
+
+Configure monitor authorization privately and verify an actual alert recipient; configuration documents are not evidence that alerts are wired.
 
 The CI workflow runs SQLite/PostgreSQL suites, production browser journeys, dependency/quality gates and image asset checks. Qualify the Render services, secret access, Vercel HTTPS `/api` routing, Neon connection and transaction behavior, real providers, recovery alerts, offsite restore and an independent cryptographic review before production activation. Load-test the expected inventory to establish capacity and measured processing budget. Proposed RPO 15 minutes/RTO four hours remain targets until a timed offsite restore demonstrates them.

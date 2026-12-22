@@ -12,9 +12,12 @@ from models import Beneficiary, RecoveryCeremony, Vault
 
 def assignment_signature(db: Session, vault: Vault) -> tuple[str, int]:
     rows = db.query(Beneficiary).filter_by(vault_id=vault.id).order_by(Beneficiary.id).all()
+    # Only share holders are bound, and not their invitation status: adding a person or a late
+    # acceptance must not cancel a drill. The live quorum check covers who has accepted.
     binding = [
-        (b.id, b.contact_revision, b.share_index, b.ceremony_generation, b.invitation_status)
+        (b.id, b.contact_revision, b.share_index, b.ceremony_generation)
         for b in rows
+        if b.share_index is not None
     ]
     signature = hashlib.sha256(json.dumps(binding).encode()).hexdigest()
     eligible = {
@@ -47,11 +50,11 @@ def current_drill(db: Session, vault: Vault, signature: str) -> dict | None:
         return None
     if not isinstance(drill, dict):
         return None
+    # The generation identifies the shares. A passphrase change raises the material revision but
+    # keeps the same key and shares, so the drill still holds.
     if (
-        ceremony.expected_revision + 1 != vault.material_revision
-        or ceremony.threshold != vault.recovery_threshold
+        ceremony.threshold != vault.recovery_threshold
         or ceremony.total != vault.recovery_total
-        or drill.get("material_revision") != vault.material_revision
         or drill.get("assignment_signature") != signature
         or drill.get("generation") != vault.recovery_generation
         or drill.get("verifier") != "owner_report"

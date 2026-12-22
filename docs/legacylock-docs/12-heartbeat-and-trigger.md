@@ -20,6 +20,10 @@
 GRACE + valid check-in → ACTIVE
 ```
 
+- An inactivity release never happens less than 24 hours after the first overdue warning is queued, even when the checker was down past the end of grace.
+- An armed vault whose recovery setup is incomplete cannot release. It returns to ACTIVE, the owner gets one email per missed check-in, and the dashboard shows the problem. After the repair, grace starts again with a new warning.
+- A schedule change is refused when the new deadline has already passed since the last check-in.
+
 ## Heartbeat
 
 The owner periodically checks in.

@@ -7,6 +7,7 @@ a shared store (Redis) is required before scaling horizontally.
 
 import logging
 import os
+import threading
 import time
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
@@ -19,19 +20,23 @@ from config import get_settings
 
 logger = logging.getLogger("legacylock.rate_limiter")
 
-# Stricter buckets for sensitive routes: (per-minute, per-hour).
+# Stricter buckets for sensitive routes: (per-minute, per-hour) for each client address.
+# Behind a proxy that is not in TRUSTED_PROXIES every visitor has the same address, so routes
+# that also limit each account (see LOGIN_LIMITS and the email cooldowns) are wider here.
 # NOTE: matching is prefix-based but each entry below names a FULL route
 # prefix deliberately — do not collapse these to "/auth" or "/access",
 # which would merge unrelated buckets.
 _ROUTE_LIMITS: dict[str, tuple[int, int]] = {
-    "/auth/login": (5, 60),
+    "/auth/login": (30, 300),
     "/auth/register": (3, 20),
     "/auth/verify-email": (10, 100),
-    "/auth/resend-verification": (3, 20),
-    "/auth/refresh": (10, 120),
+    "/auth/resend-verification": (30, 300),
+    "/auth/password-reset/request": (30, 300),
+    "/auth/password-reset/confirm": (10, 100),
+    "/auth/refresh": (30, 600),
     "/access/invite": (10, 100),
     "/access/invitation/accept": (10, 100),
-    "/access/login/request": (3, 20),
+    "/access/login/request": (30, 300),
     "/access/login/redeem": (10, 100),
     "/access/session": (10, 100),
     "/access/status": (30, 300),
@@ -41,6 +46,52 @@ _ROUTE_LIMITS: dict[str, tuple[int, int]] = {
     "/vault/reset-status": (5, 30),
 }
 _DYNAMIC_ROUTE_PREFIXES = {"/access/invite", "/access/messages", "/beneficiaries"}
+# Sign-in attempts for one email address from one client address.
+LOGIN_LIMITS = (5, 60)
+
+
+def limits_enabled() -> bool:
+    """Limits are off in the test environment unless RATE_LIMIT_TESTING=1."""
+    try:
+        return (
+            get_settings().environment != "test" or os.environ.get("RATE_LIMIT_TESTING") == "1"
+        )
+    except Exception as exc:
+        logger.warning(
+            "Could not read environment for rate-limit test bypass; enforcing limits: %s",
+            type(exc).__name__,
+        )
+        return True
+
+
+class RateBuckets:
+    """In-memory request times per key, with bounded memory."""
+
+    def __init__(self, max_keys: int = 10000) -> None:
+        self.max_keys = max_keys
+        self._minute: dict[str, list[float]] = defaultdict(list)
+        self._hour: dict[str, list[float]] = defaultdict(list)
+        self._lock = threading.Lock()  # sync routes run in a thread pool
+
+    def hit(self, key: str, limits: tuple[int, int]) -> int | None:
+        """Record a request, or return the seconds to wait when the key is over its limit."""
+        now = time.time()
+        with self._lock:
+            for buckets, window, limit in (
+                (self._minute, 60, limits[0]),
+                (self._hour, 3600, limits[1]),
+            ):
+                bucket = buckets[key]
+                while bucket and bucket[0] < now - window:
+                    bucket.pop(0)
+                if len(bucket) >= limit:
+                    return window
+            for old in list(self._minute)[: max(0, len(self._minute) - self.max_keys)]:
+                del self._minute[old]
+                self._hour.pop(old, None)
+            self._minute[key].append(now)
+            self._hour[key].append(now)
+        return None
 
 
 class RateLimiterMiddleware(BaseHTTPMiddleware):
@@ -56,9 +107,7 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
         self.requests_per_minute = requests_per_minute
         self.requests_per_hour = requests_per_hour
-        self.max_keys = max_keys
-        self.minute_buckets: dict[str, list[float]] = defaultdict(list)
-        self.hour_buckets: dict[str, list[float]] = defaultdict(list)
+        self.buckets = RateBuckets(max_keys)
 
     def _get_client_ip(self, request: Request) -> str:
         from services.proxy import client_ip
@@ -88,62 +137,21 @@ class RateLimiterMiddleware(BaseHTTPMiddleware):
         segment = path.split("/")[1] if len(path.split("/")) > 1 else ""
         return (self.requests_per_minute, self.requests_per_hour), f"/{segment}"
 
-    def _cleanup_old_entries(self, bucket: list[float], window_seconds: int) -> None:
-        now = time.time()
-        cutoff = now - window_seconds
-        while bucket and bucket[0] < cutoff:
-            bucket.pop(0)
-
-    def _evict_if_needed(self) -> None:
-        # Bound memory: drop oldest keys when exceeding max_keys
-        if len(self.minute_buckets) > self.max_keys:
-            for key in list(self.minute_buckets.keys())[: len(self.minute_buckets) - self.max_keys]:
-                self.minute_buckets.pop(key, None)
-                self.hour_buckets.pop(key, None)
-
     async def dispatch(
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        # Skip rate limiting for health checks, and in the test environment
-        # unless explicitly enabled (RATE_LIMIT_TESTING=1) for limiter tests.
-        if request.url.path in ("/health", "/health/", "/healthz", "/ready", "/readyz"):
+        if (
+            request.url.path in ("/health", "/health/", "/healthz", "/ready", "/readyz")
+            or not limits_enabled()
+        ):
             return await call_next(request)
 
-        # Skip rate limiting in test environment
-        try:
-            if get_settings().environment == "test" and os.environ.get("RATE_LIMIT_TESTING") != "1":
-                return await call_next(request)
-        except Exception as exc:
-            logger.warning(
-                "Could not read environment for rate-limit test bypass; enforcing limits: %s",
-                type(exc).__name__,
-            )
-
-        client_ip = self._get_client_ip(request)
-        (per_min, per_hour), bucket_prefix = self._limits_for(request.url.path)
-        key_min = f"{client_ip}:{bucket_prefix}"
-        now = time.time()
-
-        self._cleanup_old_entries(self.minute_buckets[key_min], 60)
-        self._cleanup_old_entries(self.hour_buckets[key_min], 3600)
-        self._evict_if_needed()
-
-        if len(self.minute_buckets[key_min]) >= per_min:
+        limits, bucket_prefix = self._limits_for(request.url.path)
+        wait = self.buckets.hit(f"{self._get_client_ip(request)}:{bucket_prefix}", limits)
+        if wait:
             return JSONResponse(
                 status_code=429,
                 content={"detail": "Rate limit exceeded. Try again later."},
-                headers={"Retry-After": "60"},
+                headers={"Retry-After": str(wait)},
             )
-
-        if len(self.hour_buckets[key_min]) >= per_hour:
-            return JSONResponse(
-                status_code=429,
-                content={"detail": "Hourly rate limit exceeded. Try again later."},
-                headers={"Retry-After": "3600"},
-            )
-
-        # Record this request
-        self.minute_buckets[key_min].append(now)
-        self.hour_buckets[key_min].append(now)
-
         return await call_next(request)

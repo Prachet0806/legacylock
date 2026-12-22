@@ -1,5 +1,45 @@
-@tailwind base;
-@tailwind components;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@config "../tailwind.config.ts";
+
+/* Tailwind 3's default border color; version 4 uses currentColor. */
+@layer base {
+  *, ::before, ::after, ::backdrop, ::file-selector-button { border-color: var(--color-gray-200, currentColor); }
+}
+
+/* Components, then utilities, then the unlayered rules below. Cascade layers would
+   let those rules override utilities, so neither block is layered. */
+.card, .surface-lg, .stat-tile {
+  @apply rounded-xl border border-border bg-surface p-5;
+  box-shadow: 0 10px 28px rgb(var(--navy) / .08);
+}
+.surface-hero {
+  @apply rounded-2xl border border-border bg-surface p-6 text-left sm:p-8;
+  border-top: 2px solid rgb(var(--gold));
+  box-shadow: 0 12px 32px rgb(var(--navy) / .1);
+}
+.input {
+  @apply w-full rounded-lg border border-border bg-raised px-3 py-2.5 text-sm text-text placeholder:text-faint outline-hidden transition-colors duration-150;
+}
+.input:focus { @apply border-accent ring-2 ring-accent/20; }
+.btn, .btn-primary, .btn-ghost, .btn-danger, .btn-secondary {
+  @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors duration-150 disabled:opacity-50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent/50;
+}
+.btn-primary { @apply hover:brightness-105 active:brightness-95; background: rgb(var(--gold)); color: rgb(var(--navy)); }
+.btn-ghost { @apply border border-border bg-transparent text-text hover:bg-raised active:bg-surface; }
+.btn-danger { @apply bg-danger text-white hover:brightness-105 active:brightness-95; }
+.btn-secondary { @apply border border-border bg-raised text-text hover:bg-surface; }
+.label { @apply mb-2 block text-sm font-medium text-muted; }
+.chip { @apply inline-flex items-center gap-2 rounded-md border border-border bg-raised px-2.5 py-1 text-xs font-medium text-muted; }
+.row-item { @apply flex items-center gap-3 border-b border-border/70 px-4 py-3 transition-colors last:border-b-0 hover:bg-raised/40; }
+.section-title { @apply text-base font-medium; }
+.page-title { @apply text-2xl font-medium tracking-tight sm:text-[30px]; }
+.display-title { @apply text-4xl font-medium leading-tight tracking-tight sm:text-5xl; }
+.supporting { @apply text-sm leading-6 text-muted; }
+.eyebrow { @apply text-xs font-medium text-faint; }
+.stat-tile { @apply flex flex-col gap-2 text-left; color: rgb(var(--text)); }
+.vault-dot { @apply inline-block h-2 w-2 rounded-full; }
+
 @tailwind utilities;
 
 /* LegacyLock — navy foundation, cream reading surfaces, restrained gold detail. */
@@ -104,39 +144,6 @@ button:disabled { cursor: not-allowed; }
 .progress-brand { --progress-tone: var(--accent); }
 .progress-neutral { --progress-tone: var(--faint); }
 
-@layer components {
-  .card, .surface-lg {
-    @apply rounded-xl border border-border bg-surface p-5;
-    box-shadow: 0 10px 28px rgb(var(--navy) / .08);
-  }
-  .surface-hero {
-    @apply rounded-2xl border border-border bg-surface p-6 text-left sm:p-8;
-    border-top: 2px solid rgb(var(--gold));
-    box-shadow: 0 12px 32px rgb(var(--navy) / .1);
-  }
-  .input {
-    @apply w-full rounded-lg border border-border bg-raised px-3 py-2.5 text-sm text-text placeholder:text-faint outline-none transition-colors duration-150;
-  }
-  .input:focus { @apply border-accent ring-2 ring-accent/20; }
-  .btn {
-    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors duration-150 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50;
-  }
-  .btn-primary { @apply btn hover:brightness-105 active:brightness-95; background: rgb(var(--gold)); color: rgb(var(--navy)); }
-  .btn-ghost { @apply btn border border-border bg-transparent text-text hover:bg-raised active:bg-surface; }
-  .btn-danger { @apply btn bg-danger text-white hover:brightness-105 active:brightness-95; }
-  .btn-secondary { @apply btn border border-border bg-raised text-text hover:bg-surface; }
-  .label { @apply mb-2 block text-sm font-medium text-muted; }
-  .chip { @apply inline-flex items-center gap-2 rounded-md border border-border bg-raised px-2.5 py-1 text-xs font-medium text-muted; }
-  .row-item { @apply flex items-center gap-3 border-b border-border/70 px-4 py-3 transition-colors last:border-b-0 hover:bg-raised/40; }
-  .section-title { @apply text-base font-medium; }
-  .page-title { @apply text-2xl font-medium tracking-tight sm:text-[30px]; }
-  .display-title { @apply text-4xl font-medium leading-tight tracking-tight sm:text-5xl; }
-  .supporting { @apply text-sm leading-6 text-muted; }
-  .eyebrow { @apply text-xs font-medium text-faint; }
-  .stat-tile { @apply surface-lg flex flex-col gap-2 text-left; color: rgb(var(--text)); }
-  .vault-dot { @apply inline-block h-2 w-2 rounded-full; }
-}
-
 /* Shared page composition; route content remains in its existing order. */
 #app-content > main {
   width: min(100%, 1280px);
@@ -149,7 +156,7 @@ button:disabled { cursor: not-allowed; }
 #app-content > main > .surface-hero { border-color: rgb(var(--border)); }
 #app-content h1 + p,
 #app-content .page-title + p { max-width: 68ch; }
-#app-content .text-xs { line-height: 1.5; }
+#app-content :is(.text-xs, .eyebrow, .chip) { line-height: 1.5; }
 #app-content .stat-tile { min-height: 112px; }
 #app-content .stat-tile > span:first-child { font-size: 28px; font-weight: 500; }
 #app-content .eyebrow { text-transform: none; letter-spacing: 0; }
@@ -312,7 +319,7 @@ body:has(main.public-auth) { background: rgb(var(--bg)); }
 }
 @media (max-width: 640px) {
   #app-content > main { padding: 24px 16px 36px; }
-  .surface-lg, .surface-hero { padding: 18px; }
+  .surface-lg, .surface-hero, .stat-tile { padding: 18px; }
   .public-auth > section { padding: 32px 20px; }
   .auth-form-inner { padding: 22px; }
   .account-form { padding: 18px; }

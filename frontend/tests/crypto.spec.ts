@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { encryptMessage, decryptMessage, createWrappedVmk, unlockVMK, generateVMK, sha256Hex, rewrapVMK } from "../lib/crypto";
+import { encryptMessage, decryptMessage, createWrappedVmk, unlockVMK, generateVMK, rewrapVMK } from "../lib/crypto";
 import { splitVMK, reconstructVMK } from "../lib/shamir";
 import * as session from "../lib/crypto-session";
 import {ownerFetch} from "../lib/api/transport";
@@ -88,12 +88,6 @@ test("idle deadline is checked before extending activity", async () => {
     session.noteVaultActivity();
     expect(session.isUnlocked()).toBe(false);
   } finally { Date.now = original; session.lockVault(); }
-});
-
-test("sha256Hex matches known vector", async () => {
-  expect(await sha256Hex("abc")).toBe(
-    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-  );
 });
 
 test("vmk wrap/unwrap roundtrip is stable", async () => {

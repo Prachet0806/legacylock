@@ -2,6 +2,7 @@
 
 import asyncio
 import secrets
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field
@@ -10,12 +11,14 @@ from sqlalchemy.orm import Session
 
 from config import get_settings
 from deps import get_db, require_owner
+from middleware.rate_limiter import LOGIN_LIMITS, RateBuckets, limits_enabled
 from models import User, Vault
 from services.audit import record_audit
 from services.auth import (
     hash_password,
     verify_password,
 )
+from services.proxy import client_ip
 
 # Argon2id hash of a dummy secret. Verified (and discarded) on unknown-email
 # logins so existent vs non-existent accounts take the same time.
@@ -25,6 +28,7 @@ _DUMMY_HASH = (
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+_login_buckets = RateBuckets()
 
 
 class LoginRequest(BaseModel):
@@ -67,6 +71,15 @@ class VerifyEmailRequest(BaseModel):
 
 class ResendVerificationRequest(BaseModel):
     email: EmailStr
+
+
+class PasswordResetRequest(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetConfirm(BaseModel):
+    token: str = Field(..., min_length=10, max_length=256)
+    password: str = Field(..., min_length=12, max_length=256)
 
 
 def _is_production() -> bool:
@@ -140,6 +153,8 @@ async def register(
         else:
             record_audit(db, None, "owner", user.id, "auth.register", {})
     if user.email_verified_at is None:
+        # Nobody has proved this address yet, so the latest registration sets the password.
+        user.password_hash = password_hash
         from contextlib import suppress
 
         with suppress(VerificationCooldown):
@@ -223,14 +238,69 @@ async def resend_verification(
     return {"message": "If the account needs verification, an email has been sent"}
 
 
+@router.post("/password-reset/request")
+def request_password_reset(
+    data: PasswordResetRequest,
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, str]:
+    """Email a login-password reset link. The response never shows if the account exists.
+
+    An unverified account gets no link; registering again sets its password.
+    """
+    import logging
+
+    from services.email_verification import VerificationCooldown, issue_password_reset
+
+    email = str(data.email).strip().lower()
+    user = db.query(User).filter(User.email == email).first()
+    if user is not None and user.email_verified_at is not None:
+        try:
+            issue_password_reset(db, user)
+            db.commit()
+        except VerificationCooldown:
+            db.rollback()
+        except Exception as exc:
+            db.rollback()
+            logging.getLogger("legacylock.auth").error(  # noqa: TRY400 - omit sensitive DB URL
+                "Reset email could not be queued: %s", type(exc).__name__
+            )
+    return {"message": "If the account exists, a reset link has been sent"}
+
+
+@router.post("/password-reset/confirm")
+def confirm_password_reset(
+    data: PasswordResetConfirm,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, str]:
+    """Set a new login password and end every session. The vault passphrase is not affected."""
+    from services.email_verification import password_reset_pending, reset_password
+
+    pending = password_reset_pending(db, data.token)
+    db.rollback()  # do not occupy a pool connection while waiting for Argon2
+    if not pending or not reset_password(db, data.token, hash_password(data.password)):
+        raise HTTPException(status_code=400, detail="Invalid or expired link")
+    clear_auth_cookies(response)
+    return {"message": "Password changed. Sign in with the new password."}
+
+
 @router.post("/login", response_model=LoginResponse)
 def login(
+    request: Request,
     data: LoginRequest,
     response: Response,
     db: Session = Depends(get_db),
 ) -> LoginResponse:
     """Authenticate user. Refresh token is cookie-only (never in JSON)."""
     email = str(data.email).strip().lower()
+    if limits_enabled():
+        wait = _login_buckets.hit(f"{client_ip(request)}:{email}", LOGIN_LIMITS)
+        if wait:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many sign-in attempts for this account. Try again later.",
+                headers={"Retry-After": str(wait)},
+            )
     user = db.query(User).filter(User.email == email).first()
     if user is None:
         db.rollback()  # release the read transaction before the expensive hash

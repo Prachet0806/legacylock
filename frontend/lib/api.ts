@@ -5,7 +5,5 @@ export {
   beneficiaryFetch,
   ownerFetch,
   publicFetch,
-  // Deprecated alias for owner calls (being migrated to ownerFetch).
-  ownerFetch as apiFetch,
 } from "./api/transport";
 export { login } from "./api/public";

@@ -45,7 +45,7 @@ export function b64encode(bytes: Uint8Array): string {
   return btoa(s);
 }
 
-export function b64decode(b64: string): Uint8Array {
+export function b64decode(b64: string): Uint8Array<ArrayBuffer> {
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
@@ -61,13 +61,6 @@ export function randomBytes(n: number): Uint8Array {
 /** Best-effort memory wipe for in-memory secrets. */
 export function zeroMemory(buf: Uint8Array | null | undefined): void {
   if (buf) buf.fill(0);
-}
-
-/** SHA-256 hex digest. Used to hash Shamir shares BEFORE transmission so raw
- *  share material never crosses the trust boundary (server stores the digest). */
-export async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 // --- KEK derivation (vault passphrase -> AES-KW key, local only) ---

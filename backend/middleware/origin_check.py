@@ -50,7 +50,13 @@ class OriginCheckMiddleware(BaseHTTPMiddleware):
                 ]
             )
             bootstrap = request.url.path.startswith(
-                ("/auth/login", "/auth/register", "/access/login", "/access/invitation")
+                (
+                    "/auth/login",
+                    "/auth/register",
+                    "/auth/password-reset",
+                    "/access/login",
+                    "/access/invitation",
+                )
             )
             if cookies or bootstrap:
                 return JSONResponse({"detail": "Browser origin required"}, status_code=403)

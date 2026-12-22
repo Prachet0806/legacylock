@@ -95,8 +95,8 @@ function ThemeToggle({ theme, onToggle, floating = false }: {
     <button
       type="button"
       className={clsx(
-        "btn h-9 gap-2 rounded-full border border-border px-3 text-xs text-text hover:border-accent hover:shadow-sm active:border-accent",
-        floating ? "fixed right-5 top-5 z-50 bg-bg shadow-sm" : "bg-transparent",
+        "btn h-9 gap-2 rounded-full border border-border px-3 text-xs text-text hover:border-accent hover:shadow-xs active:border-accent",
+        floating ? "fixed right-5 top-5 z-50 bg-bg shadow-xs" : "bg-transparent",
       )}
       onClick={onToggle}
       aria-label={`Switch to ${isLight ? "dark" : "light"} mode`}
@@ -145,12 +145,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setTheme(selected);
   }
 
-  // /register + /verify-email must stay public: logged-out newcomers can only
-  // create and verify accounts from outside any session.
+  // /register, /verify-email and /reset-password must stay public: they are
+  // used from outside any session.
   const isPublic =
     pathname === "/" ||
     pathname === "/register" ||
     pathname === "/verify-email" ||
+    pathname === "/reset-password" ||
     pathname?.startsWith(PUBLIC_ACCESS_PREFIX);
   // Explicit principal detection — no guessing from storage:
   // - owner session (GET /auth/me) admits every app route,

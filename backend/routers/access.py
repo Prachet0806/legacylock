@@ -77,12 +77,6 @@ def _find_by_invite(db: Session, raw_token: str) -> Beneficiary | None:
 # ---------------------------------------------------------------------------
 
 
-class InvitationAccept(BaseModel):
-    """Beneficiary accepts invitation."""
-
-    pass
-
-
 class InvitationCredential(BaseModel):
     token: str = Field(..., min_length=20, max_length=256)
 

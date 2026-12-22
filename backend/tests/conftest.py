@@ -127,6 +127,26 @@ def prepare_release_ready_vault(vault_id: int | None = None) -> None:
         db.commit()
 
 
+def record_first_warning(vault_id: int) -> None:
+    """Pretend that the current grace episode's first warning went out two days ago."""
+    import uuid
+    from datetime import UTC, datetime, timedelta
+
+    from models import BusinessEvent, VaultStatus
+
+    with _TestSession() as db:
+        db.add(
+            BusinessEvent(
+                id=str(uuid.uuid4()),
+                vault_id=vault_id,
+                kind="grace_first",
+                revision=db.query(VaultStatus).filter_by(vault_id=vault_id).one().episode,
+                created_at=datetime.now(UTC) - timedelta(days=2),
+            )
+        )
+        db.commit()
+
+
 def _override_get_db():
     db = _TestSession()
     try:

@@ -387,6 +387,12 @@ def test_drill_evidence_invalidates_after_assignment_change(client, auth):
         ).status_code
         == 201
     )
+    # Nobody holds a new share yet, so the drill still describes the current shares.
+    assert client.get("/vault/readiness", headers=auth).json()["owner_reported_drill"]
+    with SessionLocal() as db:
+        person = db.query(Beneficiary).one()
+        person.share_index, person.ceremony_generation = 1, state["generation"]
+        db.commit()
     assert client.get("/vault/readiness", headers=auth).json()["owner_reported_drill"] is None
     assert client.post("/vault/drill", headers=auth, json=body).status_code == 409
 

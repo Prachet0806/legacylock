@@ -137,34 +137,26 @@ class TestResendVerification:
         assert "verification" in r.json()["message"]
 
     def test_verified_account_sends_nothing(self, client):
-        import services.notifications as notifications
+        from db import SessionLocal
+        from models import DeliveryJob
 
         email, raw = _make_unverified(client)
         assert client.post("/auth/verify-email", json={"token": raw}).status_code == 200
-
-        sent = []
-        orig = notifications.send_email
-
-        async def fake(to, subject, body, html_body=None):
-            sent.append(to)
-            return True
-
-        notifications.send_email = fake  # type: ignore[method-assign]
-        try:
-            r = client.post("/auth/resend-verification", json={"email": email})
-        finally:
-            notifications.send_email = orig  # type: ignore[method-assign]
+        with SessionLocal() as db:
+            before = db.query(DeliveryJob).count()
+        r = client.post("/auth/resend-verification", json={"email": email})
         assert r.status_code == 200
-        assert sent == []
+        with SessionLocal() as db:
+            assert db.query(DeliveryJob).count() == before
 
 
 class TestResendProvider:
     def test_mock_without_key(self, client):
         import asyncio
 
-        from services.notifications import send_email
+        from services.notifications import deliver_email
 
-        assert asyncio.run(send_email("a@example.com", "s", "b")) is True
+        assert asyncio.run(deliver_email("a@example.com", "s", "b", "key")).accepted
 
     def test_resend_endpoint_used_when_key_set(self, monkeypatch):
         import asyncio
@@ -179,6 +171,9 @@ class TestResendProvider:
         class FakeResp:
             status_code = 201
 
+            def json(self):
+                return {"id": "provider-1"}
+
         class FakeClient:
             async def __aenter__(self):
                 return self
@@ -189,14 +184,16 @@ class TestResendProvider:
             async def post(self, url, headers=None, json=None):
                 posted["url"] = url
                 posted["auth"] = headers.get("Authorization")
+                posted["key"] = headers.get("Idempotency-Key")
                 posted["json"] = json
                 return FakeResp()
 
         import httpx
 
         monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: FakeClient())
-        ok = asyncio.run(notifications.send_email("u@example.com", "Hi", "body"))
-        assert ok is True
+        result = asyncio.run(notifications.deliver_email("u@example.com", "Hi", "body", "job-1"))
+        assert result.accepted and result.provider_id == "provider-1"
+        assert posted["key"] == "job-1"
         assert posted["url"] == "https://api.resend.com/emails"
         assert posted["auth"] == "Bearer re_test_key"
         assert posted["json"]["to"] == ["u@example.com"]

@@ -17,12 +17,6 @@ import {
 } from "./crypto";
 import { newRecoveryGeneration, reconstructVMK, splitVMK } from "./shamir";
 
-/** Recovery ceremony state: generation binds policy metadata to the share set. */
-let activeGeneration: string | null = null;
-export function getActiveGeneration(): string | null {
-  return activeGeneration;
-}
-
 let vmk: Uint8Array | null = null;
 let epoch = 0;
 let binding: string | null = null;
@@ -66,7 +60,6 @@ export function subscribe(fn: () => void): () => void {
 
 export function lockVault(): void {
   epoch++;
-  activeGeneration = null;
   if (vmk) zeroMemory(vmk);
   vmk = null;
   hiddenAt = null;
@@ -125,7 +118,6 @@ export async function setupVault(
   if (before !== epoch) { zeroMemory(raw); throw new Error("Session changed; restart setup"); }
   const generation = newRecoveryGeneration();
   const shares = splitVMK(raw, threshold, total, generation);
-  activeGeneration = generation;
   adopt(raw);
   return { material, shares, generation };
 }

@@ -10,7 +10,8 @@ import hashlib
 import json
 from datetime import UTC, datetime
 
-from sqlalchemy import func, inspect, text
+from sqlalchemy import func, inspect, or_, text
+from sqlalchemy.orm import Session
 
 from config import get_settings
 from db import SessionLocal
@@ -196,6 +197,46 @@ def adopt_legacy_release_evidence(db):
     return count
 
 
+def requeue_dead(db: Session) -> int:
+    """Retry failed emails that still have their content. A recipient may get a duplicate."""
+    now = datetime.now(UTC)
+    count = (
+        db.query(DeliveryJob)
+        .filter(
+            DeliveryJob.state == "DEAD",
+            DeliveryJob.payload.isnot(None),
+            or_(
+                DeliveryJob.last_error.is_(None),
+                DeliveryJob.last_error.notin_(["restore_reconcile", "legacy_release_reconcile"]),
+            ),
+            or_(
+                DeliveryJob.credential_expires_at.is_(None),
+                DeliveryJob.credential_expires_at > now,
+            ),
+        )
+        .update(
+            # created_at starts the retry window; the business event keeps the original time.
+            {"state": "READY", "attempts": 0, "due_at": now, "created_at": now},
+            synchronize_session=False,
+        )
+    )
+    record_audit(db, None, "system", 0, "delivery.dead_requeued", {"count": count})
+    db.commit()
+    return count
+
+
+def dismiss_dead(db: Session) -> int:
+    """Give up on every failed email, which clears the dead_delivery health alarm."""
+    count = (
+        db.query(DeliveryJob)
+        .filter_by(state="DEAD")
+        .update({"state": "CANCELLED", "payload": None}, synchronize_session=False)
+    )
+    record_audit(db, None, "system", 0, "delivery.dead_dismissed", {"count": count})
+    db.commit()
+    return count
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--quarantine-restored", action="store_true")
@@ -204,6 +245,12 @@ def main():
     parser.add_argument("--adopt-legacy-release-evidence", action="store_true")
     parser.add_argument(
         "--record-hold", action="store_true", help="Audit the deployed release-hold configuration"
+    )
+    parser.add_argument(
+        "--requeue-dead", action="store_true", help="Retry failed emails that can still be sent"
+    )
+    parser.add_argument(
+        "--dismiss-dead", action="store_true", help="Give up on all remaining failed emails"
     )
     args = parser.parse_args()
     with SessionLocal() as db:
@@ -228,6 +275,10 @@ def main():
                     {"held": get_settings().release_hold},
                 )
             db.commit()
+        if args.requeue_dead:
+            requeue_dead(db)
+        if args.dismiss_dead:
+            dismiss_dead(db)
         print(json.dumps(inventory(db), indent=2))
 
 

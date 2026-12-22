@@ -59,7 +59,7 @@ class TestTriggerCas:
         assert sorted(results) == [False, True]
 
     def test_concurrent_trigger_single_winner(self, client, auth):
-        from tests.conftest import prepare_release_ready_vault
+        from tests.conftest import prepare_release_ready_vault, record_first_warning
 
         prepare_release_ready_vault()
         from db import SessionLocal
@@ -73,6 +73,7 @@ class TestTriggerCas:
             db0.commit()
         finally:
             db0.close()
+        record_first_warning(vid)
 
         def _attempt(_: int) -> bool:
             db = SessionLocal()

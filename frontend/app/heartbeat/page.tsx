@@ -16,8 +16,10 @@ import {
 } from "../../lib/client";
 import { Modal, Spinner, StatusChip } from "../../components/ui";
 import { StateTimeline, formatCountdown, stateTone } from "../../components/vault-ui";
+import { ReleaseBlockedNotice } from "../../components/security";
 import { useToast } from "../../components/toast";
 import { getReadiness, type Readiness } from "../../lib/api/owner";
+import { ApiError } from "../../lib/api/transport";
 
 export default function HeartbeatPage() {
   const { notify } = useToast();
@@ -61,8 +63,8 @@ export default function HeartbeatPage() {
       await refresh();
       setEditing(false);
       notify("success", "Heartbeat schedule saved.");
-    } catch {
-      notify("error", "Save failed. Check the values.");
+    } catch (e) {
+      notify("error", e instanceof ApiError && e.status === 409 ? e.message : "Save failed. Check the values.");
     }
   }
 
@@ -135,6 +137,8 @@ export default function HeartbeatPage() {
           ? `You last checked in ${new Date(cfg.last_check_in).toLocaleString()}.`
           : "You haven't checked in yet."}
       </p>
+
+      {status?.armed && state !== "triggered" && readiness && !recoveryReady && <ReleaseBlockedNotice />}
 
       {/* Signature hero */}
       <section className="surface-hero mt-6" aria-label="Heartbeat status">

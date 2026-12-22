@@ -1,4 +1,4 @@
-"""Owner email verification — hash-only single-use tokens sent via Resend.
+"""Owner email verification and password reset — hash-only single-use tokens sent via Resend.
 
 The raw token travels once inside the email link and is never persisted,
 logged, or returned by any other endpoint (same pattern as beneficiary
@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy.orm import Session
 
 from config import get_settings
-from models import BusinessEvent, DeliveryJob, EmailVerificationToken, User
+from models import AuthSession, BusinessEvent, DeliveryJob, EmailVerificationToken, User
 from services.audit import record_audit
 from services.auth import hash_token
 
@@ -39,19 +39,10 @@ class VerificationCooldown(Exception):
     """Raised when a resend arrives inside the per-email cooldown window."""
 
 
-async def issue_verification(db: Session, user: User, enforce_cooldown: bool = False) -> str:
-    """Create a fresh single-use token for user, email the link, return raw.
-
-    Prior unconsumed tokens are revoked so only the newest link works.
-    With enforce_cooldown=True (public registration and resend endpoints), a re-issue
-    inside the 5-minute per-email window raises VerificationCooldown instead
-    of sending mail — supplementing IP rate limits against email spam.
-    Internal test issuance can bypass the cooldown explicitly.
-    This method queues delivery transactionally; a queue failure propagates so
-    registration cannot commit a user with no verification path.
-    """
-    from services.outbox import enqueue, event
-
+def _replace_token(
+    db: Session, user: User, kind: str, token_hash: str, ttl: timedelta, enforce_cooldown: bool
+) -> None:
+    """Store a fresh token hash and cancel the user's older links and unsent emails."""
     db.query(User).filter_by(id=user.id).with_for_update().one()
 
     if enforce_cooldown:
@@ -68,7 +59,7 @@ async def issue_verification(db: Session, user: User, enforce_cooldown: bool = F
             if datetime.now(UTC) - created < _RESEND_COOLDOWN:
                 raise VerificationCooldown("Verification email cooldown active")
 
-    obsolete = db.query(BusinessEvent.id).filter_by(kind="verification")
+    obsolete = db.query(BusinessEvent.id).filter_by(kind=kind)
     db.query(DeliveryJob).filter(
         DeliveryJob.event_id.in_(obsolete),
         DeliveryJob.recipient_key == f"owner:{user.id}",
@@ -82,42 +73,61 @@ async def issue_verification(db: Session, user: User, enforce_cooldown: bool = F
         EmailVerificationToken.user_id == user.id,
         EmailVerificationToken.consumed_at.is_(None),
     ).delete(synchronize_session=False)
-
-    raw = secrets.token_urlsafe(32)
     db.add(
         EmailVerificationToken(
-            user_id=user.id,
-            token_hash=hash_token(raw),
-            expires_at=datetime.now(UTC) + _ttl(),
+            user_id=user.id, token_hash=token_hash, expires_at=datetime.now(UTC) + ttl
         )
     )
-    record_audit(db, None, "owner", user.id, "auth.verification_sent", {})
-    db.flush()
 
-    link = verification_link(raw)
-    text = (
-        "Welcome to LegacyLock.\n\n"
-        "Verify your email to activate your owner account:\n"
-        f"{link}\n\n"
-        f"This link expires in {_ttl().total_seconds() / 3600:.0f} hours and is single-use. "
-        "If you did not register, ignore this email."
-    )
-    business = event(db, None, "verification", int.from_bytes(secrets.token_bytes(3), "big"))
+
+def _queue_link(
+    db: Session, user: User, kind: str, subject: str, text: str, ttl: timedelta
+) -> None:
+    from services.outbox import enqueue, event
+
+    db.flush()
     enqueue(
         db,
-        business,
+        event(db, None, kind, int.from_bytes(secrets.token_bytes(3), "big")),
         f"owner:{user.id}",
         user.email,
-        "LegacyLock - Verify your email",
+        subject,
         text,
-        expires=datetime.now(UTC) + _ttl(),
+        expires=datetime.now(UTC) + ttl,
     )
 
+
+async def issue_verification(db: Session, user: User, enforce_cooldown: bool = False) -> str:
+    """Create a fresh single-use token for user, email the link, return raw.
+
+    Prior unconsumed tokens are revoked so only the newest link works.
+    With enforce_cooldown=True (public registration and resend endpoints), a re-issue
+    inside the 5-minute per-email window raises VerificationCooldown instead
+    of sending mail — supplementing IP rate limits against email spam.
+    Internal test issuance can bypass the cooldown explicitly.
+    This method queues delivery transactionally; a queue failure propagates so
+    registration cannot commit a user with no verification path.
+    """
+    raw = secrets.token_urlsafe(32)
+    _replace_token(db, user, "verification", hash_token(raw), _ttl(), enforce_cooldown)
+    record_audit(db, None, "owner", user.id, "auth.verification_sent", {})
+    _queue_link(
+        db,
+        user,
+        "verification",
+        "LegacyLock - Verify your email",
+        "Welcome to LegacyLock.\n\n"
+        "Verify your email to activate your owner account:\n"
+        f"{verification_link(raw)}\n\n"
+        f"This link expires in {_ttl().total_seconds() / 3600:.0f} hours and is single-use. "
+        "If you did not register, ignore this email.",
+        _ttl(),
+    )
     return raw
 
 
-def consume_verification(db: Session, raw: str) -> User | None:
-    """Redeem a raw token. Returns the user on success, None if invalid/expired/used.
+def _redeem(db: Session, token_hash: str) -> User | None:
+    """Use up a stored token. Returns its user, or None if invalid, expired or already used.
 
     Atomic single-use: the conditional UPDATE only flips unconsumed rows, so
     concurrent redemptions cannot both succeed. Expiry is checked in Python
@@ -125,11 +135,9 @@ def consume_verification(db: Session, raw: str) -> User | None:
     would misbehave) — an expired token is still burned, which preserves the
     single-use promise.
     """
-    if not raw or len(raw) > 256:
-        return None
     # Use the same User -> verification-token lock order as reissuance.
     # Looking up the token first is read-only; recheck it after acquiring User.
-    candidate = db.query(EmailVerificationToken).filter_by(token_hash=hash_token(raw)).first()
+    candidate = db.query(EmailVerificationToken).filter_by(token_hash=token_hash).first()
     if candidate is None:
         return None
     user = db.query(User).filter_by(id=candidate.user_id).with_for_update().one_or_none()
@@ -139,29 +147,80 @@ def consume_verification(db: Session, raw: str) -> User | None:
     flipped = (
         db.query(EmailVerificationToken)
         .filter(
-            EmailVerificationToken.token_hash == hash_token(raw),
+            EmailVerificationToken.token_hash == token_hash,
             EmailVerificationToken.consumed_at.is_(None),
         )
         .update({EmailVerificationToken.consumed_at: now}, synchronize_session=False)
     )
     db.flush()
-    if not flipped:
-        return None
-    row = (
-        db.query(EmailVerificationToken)
-        .filter(EmailVerificationToken.token_hash == hash_token(raw))
-        .first()
-    )
-    if row is None:
-        return None
-    expires = row.expires_at
+    expires = candidate.expires_at
     if expires.tzinfo is None:
         expires = expires.replace(tzinfo=UTC)
-    if expires <= now:
+    if not flipped or expires <= now:
         return None
+    return user
+
+
+def consume_verification(db: Session, raw: str) -> User | None:
+    """Redeem a raw verification token. Returns the user on success."""
+    user = _redeem(db, hash_token(raw))
+    if user is None:
+        return None
+    now = datetime.now(UTC)
     user.email_verified_at = now
     user.updated_at = now
     record_audit(db, None, "owner", user.id, "auth.verified", {})
     db.commit()
     db.refresh(user)
     return user
+
+
+RESET_TTL = timedelta(hours=1)
+
+
+def _reset_hash(raw: str) -> str:
+    # Reset links share the verification table. The prefix keeps one from working as the other.
+    return hash_token(f"password-reset:{raw}")
+
+
+def issue_password_reset(db: Session, user: User) -> None:
+    """Email a single-use login-password reset link, at most one every five minutes."""
+    raw = secrets.token_urlsafe(32)
+    _replace_token(db, user, "password_reset", _reset_hash(raw), RESET_TTL, True)
+    record_audit(db, None, "owner", int(user.id), "auth.password_reset_sent", {})
+    _queue_link(
+        db,
+        user,
+        "password_reset",
+        "LegacyLock - Reset your login password",
+        "Set a new LegacyLock login password:\n"
+        f"{get_settings().frontend_origin()}/reset-password#token={raw}\n\n"
+        "This link expires in 1 hour and is single-use. It does not change or recover your "
+        "vault passphrase. If you did not ask for this, ignore this email.",
+        RESET_TTL,
+    )
+
+
+def password_reset_pending(db: Session, raw: str) -> bool:
+    """Cheap read-only check, so that an unknown link never costs a password hash."""
+    return (
+        db.query(EmailVerificationToken.id)
+        .filter_by(token_hash=_reset_hash(raw), consumed_at=None)
+        .first()
+        is not None
+    )
+
+
+def reset_password(db: Session, raw: str, password_hash: str) -> bool:
+    """Set the new login password and sign the owner out everywhere."""
+    user = _redeem(db, _reset_hash(raw))
+    if user is None:
+        db.commit()  # an expired link stays used up
+        return False
+    db.query(User).filter_by(id=user.id).update({"password_hash": password_hash})
+    db.query(AuthSession).filter_by(role="owner", principal_id=user.id).update(
+        {"revoked": True}, synchronize_session=False
+    )
+    record_audit(db, None, "owner", int(user.id), "auth.password_reset", {})
+    db.commit()
+    return True

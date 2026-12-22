@@ -6,8 +6,6 @@
 
 import { b64decode, b64encode, randomBytes } from "./crypto";
 
-export const SHAMIR_THRESHOLD = 2;
-export const SHAMIR_TOTAL = 3;
 export const DEFAULT_THRESHOLD = 2;
 export const DEFAULT_TOTAL = 3;
 /** LegacyLock product maximum (GF(256) technical maximum is 255). */
@@ -181,8 +179,6 @@ export function splitVMK(
   if (vmk.length !== 32) throw new Error("VMK must be 32 bytes");
   validatePolicy(threshold, total);
   const gen = normalizeGeneration(generation);
-  const genHex = Array.from(gen, (b) => b.toString(16).padStart(2, "0")).join("");
-  void genHex;
   // (k-1) random coefficients per byte.
   const coeffs: Uint8Array[] = [];
   for (let j = 0; j < threshold - 1; j++) coeffs.push(randomBytes(32));
@@ -263,12 +259,4 @@ export function reconstructVMK(
     out[i] = acc;
   }
   return out;
-}
-
-export function shareIndexOf(shareB64: string): number {
-  return parseShare(shareB64).index;
-}
-
-export function shareGenerationOf(shareB64: string): string {
-  return parseShare(shareB64).generation;
 }

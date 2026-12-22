@@ -7,7 +7,7 @@ import { checkin, getHeartbeat, getStats, getVaultStatus, nextDeadline } from ".
 import { getReadiness, type Readiness } from "../../lib/api/owner";
 import { rawFetch } from "../../lib/api/transport";
 import { useToast } from "../../components/toast";
-import { SecurityChecklist } from "../../components/security";
+import { ReleaseBlockedNotice, SecurityChecklist } from "../../components/security";
 import { formatCountdown, stateTone } from "../../components/vault-ui";
 import { StatusChip } from "../../components/ui";
 
@@ -117,6 +117,8 @@ export default function Dashboard() {
         </div>
         <p className="supporting max-w-sm">A clear view of your check-in plan, private messages, and recovery readiness.</p>
       </div>
+
+      {heartbeatArmed && status !== "triggered" && recovery && !recoveryReady && <ReleaseBlockedNotice />}
 
       {recovery === null ? (
         <section className="surface-hero dashboard-deadline" aria-busy={!recoveryError}>

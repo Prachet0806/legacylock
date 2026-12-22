@@ -23,11 +23,8 @@ export {
   nextDeadline,
   postRecoveryCeremony,
   finalizeCeremony,
-  cancelCeremony,
   putCryptoMaterial,
   putHeartbeat,
-  putRecoveryPolicy,
-  runHeartbeatCheck,
   wipeVault,
   type Beneficiary,
   type CryptoMaterial,
@@ -39,9 +36,7 @@ export {
   type VaultStatus,
 } from "./api/owner";
 export {
-  acceptInvite,
   getAccessStatus,
-  getInviteStatus,
   getRecoveryMessage,
   listRecoveryMessages,
   revokeBeneficiarySession,
