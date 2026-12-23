@@ -79,7 +79,10 @@ class TestRegister:
         assert "legacylock_owner_session" not in (r.cookies or {})
 
         raw = _raw_from(captured_email)
-        assert client.post("/auth/verify-email", json={"token": raw}).status_code == 200
+        assert (
+            client.post("/auth/verify-email", json={"token": raw, "password": PW}).status_code
+            == 200
+        )
         r2 = client.post("/auth/login", json={"email": email, "password": PW})
         assert r2.status_code == 200
 
@@ -142,7 +145,10 @@ class TestRegister:
         email = f"dup-{uuid.uuid4().hex[:8]}@example.com"
         assert _register(client, email).status_code == 201
         raw = _raw_from(captured_email)
-        assert client.post("/auth/verify-email", json={"token": raw}).status_code == 200
+        assert (
+            client.post("/auth/verify-email", json={"token": raw, "password": PW}).status_code
+            == 200
+        )
         n_calls = len(captured_email)
 
         r = _register(client, email)
@@ -188,7 +194,10 @@ class TestRegister:
             assert len(rows) == 1
         finally:
             db.close()
-        assert client.post("/auth/verify-email", json={"token": raw}).status_code == 200
+        assert (
+            client.post("/auth/verify-email", json={"token": raw, "password": PW}).status_code
+            == 200
+        )
 
     def test_email_normalized_lowercase(self, client, captured_email):
         from db import SessionLocal

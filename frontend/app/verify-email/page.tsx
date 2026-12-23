@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { resendVerification, verifyEmail } from "../../lib/api/public";
+import { ApiError } from "../../lib/api/transport";
+import { SecretInput } from "../../components/ui";
 
 function VerifyInner() {
   const params = useSearchParams();
@@ -11,6 +13,8 @@ function VerifyInner() {
   const [token, setToken] = useState("");
   const [state, setState] = useState<"idle" | "busy" | "ok" | "fail">("idle");
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [err, setErr] = useState("");
   const [resent, setResent] = useState(false);
   const [credentialReady,setCredentialReady]=useState(false);
   // Single-flight guard: the token is atomic single-use server-side, so a
@@ -31,13 +35,26 @@ function VerifyInner() {
     return ()=>window.removeEventListener("hashchange",read);
   }, []);
 
-  async function confirmVerification() {
+  async function confirmVerification(e: React.FormEvent) {
+    e.preventDefault();
     if (!token || attempted.current) return;
     attempted.current = true;
+    setErr("");
     setState("busy");
-    try { await verifyEmail(token); setState("ok"); }
-    catch { setState("fail"); }
-    finally { setToken(""); }
+    try {
+      await verifyEmail(token, password);
+      setState("ok");
+    } catch (e) {
+      if (e instanceof ApiError && e.status !== 400) {
+        // A wrong password or a rate limit does not use up the link.
+        attempted.current = false;
+        setErr(e.message);
+        setState("idle");
+        return;
+      }
+      setState("fail");
+    } finally { setPassword(""); }
+    setToken("");
   }
 
   async function onResend(e: React.FormEvent) {
@@ -50,7 +67,17 @@ function VerifyInner() {
   return (
     <main data-credential-ready={credentialReady} className="mx-auto flex min-h-screen w-full max-w-md flex-col justify-center px-4 py-10">
       <h1 className="mb-2 text-2xl font-bold">Email verification</h1>
-      {state === "idle" && <button className="btn-primary" disabled={!token} onClick={confirmVerification}>Confirm email verification</button>}
+      {state === "idle" && (
+        <form className="flex flex-col gap-4" onSubmit={confirmVerification}>
+          <div>
+            <label className="label" htmlFor="password">Password</label>
+            <SecretInput id="password" autoComplete="current-password" aria-describedby="password-hint" required value={password} onChange={(e) => setPassword(e.target.value)} />
+            <p id="password-hint" className="mt-2 text-xs text-muted">Enter the password you registered with. This proves the account is yours.</p>
+          </div>
+          {err && <p role="alert" className="text-sm text-danger">{err}</p>}
+          <button className="btn-primary" disabled={!token}>Confirm email verification</button>
+        </form>
+      )}
       {state === "busy" && <p className="text-sm text-muted">Verifying…</p>}
       {state === "ok" && (
         <div className="flex flex-col gap-4">

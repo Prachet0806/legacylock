@@ -10,7 +10,11 @@ from models import HeartbeatConfig, User, Vault, VaultStatus
 from services.audit import record_audit
 from services.outbox import cancel_warnings, utc
 from services.recovery_readiness import require_release_ready
-from services.trigger_service import lock_status, release_deadline
+from services.trigger_service import (
+    lock_status,
+    refuse_after_password_reset,
+    release_deadline,
+)
 
 router = APIRouter(
     prefix="/heartbeat",
@@ -118,6 +122,10 @@ def save_heartbeat(
     if vs.state == "triggered":
         raise HTTPException(409, "Released vaults cannot be rearmed")
     cfg = _get_or_create_heartbeat_config(db, vault.id)
+    if data.interval_days + data.grace_days < cfg.interval_days + cfg.grace_days:
+        refuse_after_password_reset(
+            db, int(current_user.id), datetime.now(UTC), "shorten the schedule"
+        )
     armed = vs.armed if data.armed is None else data.armed
     if (
         armed

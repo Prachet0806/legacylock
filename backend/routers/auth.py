@@ -67,6 +67,7 @@ class RegisterResponse(BaseModel):
 
 class VerifyEmailRequest(BaseModel):
     token: str = Field(..., min_length=10, max_length=256)
+    password: str = Field(..., min_length=1, max_length=256)
 
 
 class ResendVerificationRequest(BaseModel):
@@ -168,11 +169,24 @@ def verify_email(
     data: VerifyEmailRequest,
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
-    """Redeem a single-use verification token (generic error, no oracle)."""
-    from services.email_verification import consume_verification
+    """Activate an account with its emailed link and the password it was registered with.
 
-    user = consume_verification(db, data.token)
-    if user is None:
+    Anyone with the invite code can register an unverified address again and replace its password.
+    The mailbox owner cannot tell those emails apart, so the link alone must not be enough.
+    """
+    from services.email_verification import consume_verification, verification_password_hash
+
+    password_hash = verification_password_hash(db, data.token)
+    db.rollback()  # do not occupy a pool connection while waiting for Argon2
+    if password_hash is None:
+        raise HTTPException(status_code=400, detail="Invalid or expired link")
+    if not verify_password(data.password, password_hash):
+        raise HTTPException(
+            status_code=403,
+            detail="This is not the password the account was last registered with. Try again, or "
+            "register again with your own password and then open the newest link we sent you.",
+        )
+    if consume_verification(db, data.token, password_hash) is None:
         raise HTTPException(status_code=400, detail="Invalid or expired link")
     return {"message": "Email verified"}
 

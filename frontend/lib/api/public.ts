@@ -22,10 +22,10 @@ export async function register(
   });
 }
 
-export async function verifyEmail(token: string): Promise<{ message: string }> {
+export async function verifyEmail(token: string, password: string): Promise<{ message: string }> {
   return publicFetch<{ message: string }>("/auth/verify-email", {
     method: "POST",
-    body: JSON.stringify({ token }),
+    body: JSON.stringify({ token, password }),
   });
 }
 

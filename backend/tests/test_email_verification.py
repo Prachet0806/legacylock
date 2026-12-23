@@ -3,6 +3,8 @@
 import uuid
 from datetime import UTC, datetime, timedelta
 
+PW = "VerifyPass123!Long"
+
 
 def _make_unverified(client):
     """Register via API; return (email, raw_token) for the active token.
@@ -50,7 +52,7 @@ class TestVerifyEmail:
         from models import AuditEvent, User
 
         email, raw = _make_unverified(client)
-        r = client.post("/auth/verify-email", json={"token": raw})
+        r = client.post("/auth/verify-email", json={"token": raw, "password": PW})
         assert r.status_code == 200
         assert r.json() == {"message": "Email verified"}
 
@@ -70,13 +72,18 @@ class TestVerifyEmail:
 
     def test_reuse_rejected(self, client):
         _, raw = _make_unverified(client)
-        assert client.post("/auth/verify-email", json={"token": raw}).status_code == 200
-        r = client.post("/auth/verify-email", json={"token": raw})
+        assert (
+            client.post("/auth/verify-email", json={"token": raw, "password": PW}).status_code
+            == 200
+        )
+        r = client.post("/auth/verify-email", json={"token": raw, "password": PW})
         assert r.status_code == 400
         assert r.json()["detail"] == "Invalid or expired link"
 
     def test_garbage_rejected(self, client):
-        r = client.post("/auth/verify-email", json={"token": "not-a-real-token-value"})
+        r = client.post(
+            "/auth/verify-email", json={"token": "not-a-real-token-value", "password": PW}
+        )
         assert r.status_code == 400
 
     def test_expired_rejected(self, client):
@@ -96,7 +103,7 @@ class TestVerifyEmail:
             db.commit()
         finally:
             db.close()
-        r = client.post("/auth/verify-email", json={"token": raw})
+        r = client.post("/auth/verify-email", json={"token": raw, "password": PW})
         assert r.status_code == 400
 
     def test_single_active_token(self, client):
@@ -116,8 +123,14 @@ class TestVerifyEmail:
             db.close()
         assert raw1 != raw2
         # First link is dead after re-issue.
-        assert client.post("/auth/verify-email", json={"token": raw1}).status_code == 400
-        assert client.post("/auth/verify-email", json={"token": raw2}).status_code == 200
+        assert (
+            client.post("/auth/verify-email", json={"token": raw1, "password": PW}).status_code
+            == 400
+        )
+        assert (
+            client.post("/auth/verify-email", json={"token": raw2, "password": PW}).status_code
+            == 200
+        )
         db = SessionLocal()
         try:
             assert (
@@ -141,7 +154,10 @@ class TestResendVerification:
         from models import DeliveryJob
 
         email, raw = _make_unverified(client)
-        assert client.post("/auth/verify-email", json={"token": raw}).status_code == 200
+        assert (
+            client.post("/auth/verify-email", json={"token": raw, "password": PW}).status_code
+            == 200
+        )
         with SessionLocal() as db:
             before = db.query(DeliveryJob).count()
         r = client.post("/auth/resend-verification", json={"email": email})
@@ -237,7 +253,10 @@ class TestIssueVerificationEndpoint:
         link = res.json()["link"]
         assert "/verify-email#token=" in link
         raw = link.split("token=")[1]
-        assert client.post("/auth/verify-email", json={"token": raw}).status_code == 200
+        assert (
+            client.post("/auth/verify-email", json={"token": raw, "password": PW}).status_code
+            == 200
+        )
 
     def test_unknown_email_404(self, client):
         res = client.post("/auth/test-issue-verification", json={"email": "ghost@example.com"})
@@ -245,7 +264,10 @@ class TestIssueVerificationEndpoint:
 
     def test_verified_account_404(self, client):
         email, raw = _make_unverified(client)
-        assert client.post("/auth/verify-email", json={"token": raw}).status_code == 200
+        assert (
+            client.post("/auth/verify-email", json={"token": raw, "password": PW}).status_code
+            == 200
+        )
         res = client.post("/auth/test-issue-verification", json={"email": email})
         assert res.status_code == 404
 

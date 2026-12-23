@@ -25,7 +25,7 @@ from services.recovery_readiness import release_ready, require_release_ready
 WARNING_NOTICE = timedelta(days=1)
 
 # Someone who controls the owner's mailbox can reset the login password. This gives the owner
-# time to notice before that password can release the vault for good.
+# time to notice before that password can release the vault or delete messages for good.
 RESET_RELEASE_WAIT = timedelta(hours=72)
 
 
@@ -64,7 +64,7 @@ def lock_status(db, vault_id):
     return row
 
 
-def refuse_after_password_reset(db: Session, owner_id: int, now: datetime) -> None:
+def refuse_after_password_reset(db: Session, owner_id: int, now: datetime, action: str) -> None:
     reset = (
         db.query(AuditEvent.timestamp)
         .filter_by(actor_type="owner", actor_id=owner_id, event_type="auth.password_reset")
@@ -76,8 +76,8 @@ def refuse_after_password_reset(db: Session, owner_id: int, now: datetime) -> No
         until = utc(reset) + RESET_RELEASE_WAIT
         raise HTTPException(
             409,
-            "Your login password was reset recently. For your safety, you can release the vault "
-            f"yourself from {until:%d %B %Y, %H:%M} UTC.",
+            f"Your login password was reset recently. For your safety, you can {action} "
+            f"from {until:%d %B %Y, %H:%M} UTC.",
         )
 
 
@@ -87,7 +87,7 @@ def release_locked(db, vs, reason, now, actor_type="system", actor_id=0):
     if get_settings().release_hold:
         raise HTTPException(409, "Release is held for reconciliation")
     if reason == "manual":
-        refuse_after_password_reset(db, actor_id, now)
+        refuse_after_password_reset(db, actor_id, now, "release the vault yourself")
     require_release_ready(db, vs.vault_id)
     vs.state, vs.triggered_at, vs.trigger_reason, vs.updated_at = "triggered", now, reason, now
     cancel_warnings(db, vs.vault_id)

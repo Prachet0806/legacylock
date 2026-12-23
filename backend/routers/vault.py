@@ -12,7 +12,7 @@ from deps import get_db, require_owner
 from models import MessageCategory, User, Vault, VaultMessage
 from services.audit import record_audit
 from services.auth import verify_password
-from services.trigger_service import lock_status
+from services.trigger_service import lock_status, refuse_after_password_reset
 
 router = APIRouter(
     prefix="/vault",
@@ -335,6 +335,7 @@ def delete_message(
     current_user: User = Depends(require_owner),
     db: Session = Depends(get_db),
 ):
+    refuse_after_password_reset(db, int(current_user.id), datetime.now(UTC), "delete messages")
     vault = _get_vault(db, current_user)
     message = (
         db.query(VaultMessage)
@@ -429,6 +430,7 @@ def wipe_vault(
     """Delete ALL messages for the user's vault (requires password + confirm)."""
     if not verify_password(data.password, current_user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid password")
+    refuse_after_password_reset(db, int(current_user.id), datetime.now(UTC), "delete messages")
     vault = _get_vault(db, current_user)
     db.query(VaultMessage).filter(VaultMessage.vault_id == vault.id).delete()
     record_audit(db, vault.id, "owner", current_user.id, "vault.wipe", {})

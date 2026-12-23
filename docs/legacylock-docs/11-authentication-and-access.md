@@ -64,9 +64,13 @@ The login password authenticates the owner account. It is not used to derive or 
 
 The vault passphrase is a separate cryptographic unlock secret. It is processed only in the browser and is never sent to the backend.
 
+## Owner Email Verification
+
+The emailed verification link activates an account only together with the password the account was last registered with. Registering an unverified address again replaces its password, and the mailbox owner cannot tell whose registration an email belongs to, so the link alone is never enough.
+
 ## Owner Password Recovery
 
-Account login-password recovery is permitted. The owner requests an emailed link at `/reset-password`. The link is single-use, works for one hour, and is sent at most once every five minutes. A reset signs the owner out on all devices. The response never shows whether an account exists. Whoever controls the mailbox can reset the login password, but still needs the vault passphrase to decrypt anything. After a reset, manual release is refused for 72 hours and the owner is emailed; the check-in schedule is not affected.
+Account login-password recovery is permitted. The owner requests an emailed link at `/reset-password`. The link is single-use, works for one hour, and is sent at most once every five minutes. A reset signs the owner out on all devices. The response never shows whether an account exists. Whoever controls the mailbox can reset the login password, but still needs the vault passphrase to decrypt anything. For 72 hours after a reset, manual release, deleting messages and shortening the check-in schedule are refused, and the owner is emailed. The schedule itself keeps running.
 
 Recovery of lost vault cryptographic material is not.
 

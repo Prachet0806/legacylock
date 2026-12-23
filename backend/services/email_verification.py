@@ -118,7 +118,8 @@ async def issue_verification(db: Session, user: User, enforce_cooldown: bool = F
         "verification",
         "LegacyLock - Verify your email",
         "Welcome to LegacyLock.\n\n"
-        "Verify your email to activate your owner account:\n"
+        "Verify your email to activate your owner account. You will need the password you "
+        "registered with:\n"
         f"{verification_link(raw)}\n\n"
         f"This link expires in {_ttl().total_seconds() / 3600:.0f} hours and is single-use. "
         "If you did not register, ignore this email.",
@@ -162,10 +163,31 @@ def _redeem(db: Session, token_hash: str) -> User | None:
     return user
 
 
-def consume_verification(db: Session, raw: str) -> User | None:
-    """Redeem a raw verification token. Returns the user on success."""
+def verification_password_hash(db: Session, raw: str) -> str | None:
+    """The current password hash of the account an unused verification link belongs to."""
+    found = (
+        db.query(User.password_hash)
+        .join(EmailVerificationToken, EmailVerificationToken.user_id == User.id)
+        .filter(
+            EmailVerificationToken.token_hash == hash_token(raw),
+            EmailVerificationToken.consumed_at.is_(None),
+        )
+        .scalar()
+    )
+    return str(found) if found else None
+
+
+def consume_verification(db: Session, raw: str, password_hash: str) -> User | None:
+    """Redeem a raw verification token. Returns the user on success.
+
+    password_hash is the one the caller just checked. If a registration replaced it since then,
+    nothing is activated and the link stays usable.
+    """
     user = _redeem(db, hash_token(raw))
     if user is None:
+        return None
+    if user.password_hash != password_hash:
+        db.rollback()
         return None
     now = datetime.now(UTC)
     user.email_verified_at = now
@@ -222,7 +244,7 @@ def reset_password(db: Session, raw: str, password_hash: str) -> bool:
     db.query(AuthSession).filter_by(role="owner", principal_id=user.id).update(
         {"revoked": True}, synchronize_session=False
     )
-    # Manual release reads this audit row, so it must stay in this transaction.
+    # refuse_after_password_reset() reads this audit row, so it must stay in this transaction.
     record_audit(db, None, "owner", int(user.id), "auth.password_reset", {})
     hours = int(RESET_RELEASE_WAIT.total_seconds() // 3600)
     _queue_link(
@@ -231,8 +253,8 @@ def reset_password(db: Session, raw: str, password_hash: str) -> bool:
         "password_reset_done",
         "LegacyLock - Your login password was changed",
         "Your LegacyLock login password was reset, and every device was signed out.\n\n"
-        f"To protect you, nobody can release your vault by hand for {hours} hours. Your check-in "
-        "schedule still runs as usual.\n\n"
+        f"To protect you, for {hours} hours nobody can release your vault by hand, delete messages "
+        "or shorten your check-in schedule. The schedule itself still runs as usual.\n\n"
         "If this was not you, secure your email account first, then set a new password at "
         f"{get_settings().frontend_origin()}/reset-password",
         RESET_RELEASE_WAIT,

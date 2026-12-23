@@ -287,7 +287,8 @@ def test_password_reset_replaces_password_and_ends_sessions(
     raw = reset_token()
     client.post("/auth/password-reset/request", json={"email": email})
     assert reset_token() == raw  # one email every five minutes
-    assert client.post("/auth/verify-email", json={"token": raw}).status_code == 400
+    as_verification = {"token": raw, "password": "TestPass123!Long"}
+    assert client.post("/auth/verify-email", json=as_verification).status_code == 400
 
     def confirm(token: str, password: str) -> int:
         body = {"token": token, "password": password}
@@ -309,11 +310,17 @@ def test_password_reset_replaces_password_and_ends_sessions(
     client.cookies.clear()
 
 
-def test_password_reset_pauses_manual_release_for_72_hours(
+def test_password_reset_pauses_permanent_actions_for_72_hours(
     client: TestClient, release_ready: Headers
 ) -> None:
-    from models import AuditEvent
+    from models import AuditEvent, VaultMessage
 
+    vault_id = arm(1)
+    with SessionLocal() as db:
+        for _ in range(2):
+            fields = {"ciphertext": "x", "wrapped_mek": "x", "crypto_metadata": "{}"}
+            db.add(VaultMessage(vault_id=vault_id, label="Keep me", **fields))
+        db.commit()
     email, new = owner_email(), "BrandNewPass123!"
     client.post("/auth/password-reset/request", json={"email": email})
     body = {"token": reset_token(), "password": new}
@@ -326,6 +333,18 @@ def test_password_reset_pauses_manual_release_for_72_hours(
         response = client.post("/vault/trigger", json={"password": new, "confirm": True})
         return int(response.status_code), dict(response.json())
 
+    def others() -> list[int]:
+        """Lengthen and shorten the schedule, then delete one message and all of them."""
+        message = client.get("/vault/messages").json()[0]["id"]
+        confirmed = {"password": new, "confirm": True}
+        responses = [
+            client.put("/heartbeat", json={"interval_days": 40, "grace_days": 7}),
+            client.put("/heartbeat", json={"interval_days": 1, "grace_days": 1}),
+            client.delete(f"/vault/messages/{message}"),
+            client.request("DELETE", "/vault/messages", json=confirmed),
+        ]
+        return [int(response.status_code) for response in responses]
+
     def reset_was(ago: timedelta) -> None:
         with SessionLocal() as db:
             db.query(AuditEvent).filter_by(event_type="auth.password_reset").update(
@@ -337,7 +356,9 @@ def test_password_reset_pauses_manual_release_for_72_hours(
     assert status == 409 and "reset recently" in body["detail"]
     reset_was(timedelta(hours=71, minutes=59))
     assert release()[0] == 409
+    assert others() == [200, 409, 409, 409]
     reset_was(timedelta(hours=72, seconds=1))
+    assert others() == [200, 200, 204, 204]
     assert release()[0] == 200
     reset_was(timedelta(0))
     assert release()[1]["already"] is True  # repeating a finished release stays safe
@@ -370,11 +391,68 @@ def test_unverified_account_uses_the_latest_password_and_gets_no_reset(client: T
         raw = asyncio.run(issue_verification(db, db.query(User).one()))
         db.commit()
         assert db.query(EmailVerificationToken).count() == 1
-    assert client.post("/auth/verify-email", json={"token": raw}).status_code == 200
+    newest = {"token": raw, "password": "SecondPassword123!"}
+    assert client.post("/auth/verify-email", json=newest).status_code == 200
     first = {"email": email, "password": "FirstPassword123!"}
     second = {"email": email, "password": "SecondPassword123!"}
     assert client.post("/auth/login", json=first).status_code == 401
     assert client.post("/auth/login", json=second).status_code == 200
+    client.cookies.clear()
+
+
+def test_owner_cannot_activate_an_account_with_a_strangers_password(client: TestClient) -> None:
+    from models import EmailVerificationToken, User
+    from services.email_verification import consume_verification
+
+    email, mine, theirs = "owner@example.com", "OwnerPassword123!", "StrangerPassword1!"
+
+    def register(password: str) -> None:
+        body = {"email": email, "password": password, "invite_code": "test-invite-code-123"}
+        assert client.post("/auth/register", json=body).status_code == 201
+
+    def newest_link() -> str:
+        with SessionLocal() as db:
+            job = (
+                db.query(DeliveryJob)
+                .join(BusinessEvent, DeliveryJob.event_id == BusinessEvent.id)
+                .filter(BusinessEvent.kind == "verification", DeliveryJob.payload.isnot(None))
+                .one()
+            )
+            match = re.search(r"/verify-email#token=(\S+)", unprotect(job)["body"])
+        assert match
+        return match[1]
+
+    def verify(raw: str, password: str) -> int:
+        body = {"token": raw, "password": password}
+        return int(client.post("/auth/verify-email", json=body).status_code)
+
+    def cooldown_over() -> None:
+        with SessionLocal() as db:
+            old = datetime.now(UTC) - timedelta(minutes=6)
+            db.query(EmailVerificationToken).update({"created_at": old})
+            db.commit()
+
+    register(mine)
+    original = newest_link()
+    register(theirs)  # within five minutes, so no new email is sent
+    assert client.post("/auth/verify-email", json={"token": original}).status_code == 422
+    assert verify(original, mine) == 403
+    cooldown_over()
+    client.post("/auth/resend-verification", json={"email": email})
+    resent = newest_link()
+    assert resent != original and verify(original, theirs) == 400
+    assert verify(resent, mine) == 403
+
+    # A registration that lands between the password check and the activation wins nothing.
+    with SessionLocal() as db:
+        assert consume_verification(db, resent, "the hash that was checked") is None
+        assert db.query(User).one().email_verified_at is None
+
+    register(mine)
+    assert verify(newest_link(), mine) == 200
+    stranger = {"email": email, "password": theirs}
+    assert client.post("/auth/login", json=stranger).status_code == 401
+    assert client.post("/auth/login", json={**stranger, "password": mine}).status_code == 200
     client.cookies.clear()
 
 

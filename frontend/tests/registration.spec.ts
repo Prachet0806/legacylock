@@ -52,6 +52,10 @@ test("register -> verify -> login; wrong code rejected; pre-verify login blocked
   const token = new URLSearchParams(new URL(link).hash.slice(1)).get("token") ?? "";
   expect(token.length).toBeGreaterThan(10);
   await page.goto(`/verify-email#token=${token}`);
+  await page.getByLabel("Password", { exact: true }).fill("NotTheRightPassword1");
+  await page.getByRole("button",{name:"Confirm email verification"}).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("not the password");
+  await page.getByLabel("Password", { exact: true }).fill(PASSWORD);
   await page.getByRole("button",{name:"Confirm email verification"}).click();
   await expect(page.getByText("Verified. You can now log in.")).toBeVisible({ timeout: 15000 });
   // Credential must be scrubbed from the URL after use.

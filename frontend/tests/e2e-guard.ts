@@ -30,7 +30,7 @@ export async function freshOwner(request: APIRequestContext, password:string):Pr
  if(!issued.ok())throw new Error("Verification fixture failed");
  const {link}=await issued.json();
  const token=new URLSearchParams(new URL(link).hash.slice(1)).get("token");
- const verified=await request.post(`${API}/auth/verify-email`,{data:{token}});
+ const verified=await request.post(`${API}/auth/verify-email`,{data:{token,password}});
  if(!verified.ok())throw new Error("Fixture verify failed");
  return email;
 }
