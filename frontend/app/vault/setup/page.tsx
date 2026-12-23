@@ -4,7 +4,7 @@
 // VMK is generated in-browser; the server only stores the wrapped VMK + k-of-n policy.
 // Shares display ONCE for out-of-band distribution and are never transmitted.
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -16,22 +16,12 @@ import { clsx } from "clsx";
 import { assertEpoch, currentEpoch, isUnlocked, subscribe, CRYPTO_VERSION, lockVault, setupVault } from "../../../lib/crypto-session";
 import { postRecoveryCeremony, getCryptoMaterial, finalizeCeremony } from "../../../lib/client";
 import { sessionChanged } from "../../../lib/api/transport";
-import { CopyButton, Spinner, Stepper } from "../../../components/ui";
+import { CopyButton, PassphraseStrength, SecretInput, Spinner, Stepper } from "../../../components/ui";
 import { useToast } from "../../../components/toast";
+import { PrintShare } from "../../../components/share-sheet";
+import { SHARES_CLEARED, useUnsavedShares } from "../../../lib/use-unsaved-shares";
 
 const MAX_POLICY_N = 10;
-
-function strength(pass: string): { label: string; width: string } {
-  if (pass.length < 12) return { label: "Too short (12+ required)", width: "w-1/5" };
-  let score = 1;
-  if (pass.length >= 16) score++;
-  if (/[A-Z]/.test(pass) && /[a-z]/.test(pass)) score++;
-  if (/\d/.test(pass)) score++;
-  if (/[^A-Za-z0-9]/.test(pass)) score++;
-  const labels = ["Weak", "Fair", "Good", "Strong", "Excellent", "Excellent"];
-  const widths = ["w-1/5", "w-2/5", "w-3/5", "w-4/5", "w-full", "w-full"];
-  return { label: labels[score], width: widths[score] };
-}
 
 function ShareStep({ shares, threshold, total, stored, setStored, onFinish }: {
   shares: string[];
@@ -60,18 +50,21 @@ function ShareStep({ shares, threshold, total, stored, setStored, onFinish }: {
       <div className="surface-lg">
         <div className="flex items-center justify-between">
           <p className="text-sm font-semibold">Share {index + 1} of {total}</p>
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap justify-end">
             {shares.map((_, i) => (
               <button
                 key={i}
                 type="button"
                 onClick={() => setIndex(i)}
                 aria-label={`Go to share ${i + 1}`}
-                className={clsx(
-                  "h-2 rounded-full transition-all",
-                  i === index ? "w-6 bg-accent" : stored[i] ? "w-2 bg-success" : "w-2 bg-raised",
-                )}
-              />
+                aria-current={i === index ? "step" : undefined}
+                className="flex h-10 min-w-8 items-center justify-center"
+              >
+                <span className={clsx(
+                  "h-2.5 rounded-full transition-all",
+                  i === index ? "w-6 bg-accent" : stored[i] ? "w-2.5 bg-success" : "w-2.5 bg-faint",
+                )} />
+              </button>
             ))}
           </div>
         </div>
@@ -88,6 +81,7 @@ function ShareStep({ shares, threshold, total, stored, setStored, onFinish }: {
             {stored[index] ? "Stored ✓" : "I've stored this safely"}
           </button>
         </div>
+        <PrintShare key={index} share={share} />
         <div className="mt-4 flex items-center justify-between">
           <button
             type="button"
@@ -125,8 +119,9 @@ function ShareStep({ shares, threshold, total, stored, setStored, onFinish }: {
           ))}
         </ul>
         <p className="mt-3 text-xs leading-relaxed text-faint">
-          Copy each share and store it out-of-band — paper, a safe, or with trusted people.
-          Storing all shares in one place defeats the purpose.
+          Print or copy each share, then keep it on paper, in a safe, or with a trusted person.
+          Storing all shares in one place defeats the purpose. You can leave this tab for up to an
+          hour while you save them, but do not close it.
         </p>
       </div>
     </div>
@@ -162,12 +157,12 @@ export default function VaultSetupPage() {
     setBusy(true);
     try {
       await finalizeCeremony(ceremonyId, stored.map((ok, i) => ok ? i + 1 : 0).filter(Boolean));
+      unfinished.current = false;
       setShares([]); setStored([]); sessionChanged(); router.push("/vault");
     } catch (e) { setErr(e instanceof Error ? e.message : "Finalization failed"); }
     finally { setBusy(false); }
   }
 
-  const s = strength(passphrase);
   const canContinue = passphrase.length >= 12 && passphrase === confirm;
   const policyValid =
     Number.isInteger(threshold) &&
@@ -177,7 +172,14 @@ export default function VaultSetupPage() {
     threshold <= total &&
     total <= MAX_POLICY_N;
 
-  useEffect(()=>subscribe(()=>{if(!isUnlocked()){setShares([]);setStored([]);setPassphrase("");setConfirm("");setStep(1);}}),[]);
+  const unfinished = useRef(false);
+  useUnsavedShares(shares.length > 0);
+  useEffect(() => subscribe(() => {
+    if (isUnlocked()) return;
+    if (unfinished.current) setErr(SHARES_CLEARED);
+    unfinished.current = false;
+    setShares([]); setStored([]); setPassphrase(""); setConfirm(""); setStep(1);
+  }), []);
 
   async function onGenerate() {
     const before=currentEpoch();
@@ -207,6 +209,7 @@ export default function VaultSetupPage() {
       assertEpoch(before);
       setCeremonyId(draft.ceremony_id ?? null);
       setShares(freshShares);
+      unfinished.current = true;
       setStored(freshShares.map(() => false));
       // The passphrase has served its purpose (KEK derived + VMK wrapped);
       // drop both copies so a failure below doesn't leave them in state.
@@ -234,6 +237,7 @@ export default function VaultSetupPage() {
 
       {step === 1 && (
         <div className="surface-lg flex flex-col gap-4">
+          {err && <p role="alert" className="text-sm text-danger">{err}</p>}
           <p className="text-sm leading-relaxed text-muted">
             Choose how many recovery shares to create (n) and how many are needed to
             recover (k). Any k of n shares reconstruct your vault key, locally.
@@ -276,7 +280,7 @@ export default function VaultSetupPage() {
             {threshold === 1 && " — any single share recovers (convenient, less safe)."}
             {threshold === total && total > 1 && " — all shares required (no redundancy)."}
           </p>
-          <button type="button" className="btn-primary self-end" disabled={!policyValid} onClick={() => setStep(2)}>
+          <button type="button" className="btn-primary self-end" disabled={!policyValid} onClick={() => { setErr(""); setStep(2); }}>
             Continue
             <ArrowRight className="h-4 w-4" />
           </button>
@@ -290,30 +294,19 @@ export default function VaultSetupPage() {
           </p>
           <div>
             <label className="label" htmlFor="pass">Vault passphrase</label>
-            <input
+            <SecretInput
               id="pass"
-              type="password"
-              className="input"
               autoComplete="new-password"
               placeholder="12+ characters"
               value={passphrase}
               onChange={(e) => setPassphrase(e.target.value)}
             />
-            {passphrase && (
-              <div className="mt-2">
-                <div className="h-1.5 rounded-full bg-raised">
-                  <div className={clsx("h-1.5 rounded-full bg-accent transition-all", s.width)} />
-                </div>
-                <p className="mt-1 text-xs text-muted" aria-live="polite">{s.label}</p>
-              </div>
-            )}
+            <PassphraseStrength value={passphrase} />
           </div>
           <div>
             <label className="label" htmlFor="confirm">Confirm passphrase</label>
-            <input
+            <SecretInput
               id="confirm"
-              type="password"
-              className="input"
               autoComplete="new-password"
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
@@ -322,8 +315,10 @@ export default function VaultSetupPage() {
               <p className="mt-1 text-xs text-danger">Passphrases do not match.</p>
             )}
           </div>
-          <p className="text-xs leading-relaxed text-faint">
-            Your login password and vault passphrase serve different purposes.
+          <p className="rounded-xl bg-raised p-4 text-sm leading-relaxed">
+            <strong>If you forget this passphrase, nobody can reset it, not even LegacyLock.</strong>{" "}
+            You would not be able to read or change your messages again. Write it down and keep it
+            somewhere safe. It is separate from your login password.
           </p>
           <div className="flex justify-between">
             <button type="button" className="btn-ghost" onClick={() => setStep(1)}>

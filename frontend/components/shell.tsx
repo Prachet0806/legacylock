@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { clsx } from "clsx";
 import { checkin, getAccessStatus, getCryptoMaterial, getHeartbeat, getMe, getVaultStatus, logout, revokeBeneficiarySession } from "../lib/client";
-import { getReadiness } from "../lib/api/owner";
+import { CHECKED_IN_EVENT, getReadiness } from "../lib/api/owner";
 import {bindVault, isUnlocked} from "../lib/crypto-session";
 import { useVault } from "../lib/store/vault-context";
 import { useToast } from "./toast";
@@ -120,6 +120,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [heartbeatActive, setHeartbeatActive] = useState<boolean | null>(null);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [checkins, setCheckins] = useState(0);
+  useEffect(() => {
+    const onCheckedIn = () => setCheckins((count) => count + 1);
+    window.addEventListener(CHECKED_IN_EVENT, onCheckedIn);
+    return () => window.removeEventListener(CHECKED_IN_EVENT, onCheckedIn);
+  }, []);
 
   useEffect(() => setMobileMenuOpen(false), [pathname]);
   useEffect(() => {
@@ -262,14 +268,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setStatus(null);
       return;
     }
-    // Status is mutable (trigger/check-in). Revalidate on navigation; an
-    // in-page check-in updates this shell state directly below.
+    // Status is mutable (trigger/check-in). Revalidate on navigation and after a check-in.
     let cancelled = false;
     getVaultStatus()
       .then((s) => { if (!cancelled) setStatus(s.status); })
       .catch(() => { if (!cancelled) setStatus(null); });
     return () => { cancelled = true; };
-  }, [pathname, isPublic, authed, principal]);
+  }, [pathname, isPublic, authed, principal, checkins]);
 
   useEffect(() => {
     if (isPublic || !authed || principal !== "owner") {
@@ -303,13 +308,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       .then((heartbeat) => { if (!cancelled) setHeartbeatActive(heartbeat.armed); })
       .catch(() => { if (!cancelled) setHeartbeatActive(null); });
     return () => { cancelled = true; };
-  }, [pathname, isPublic, authed, principal, sessionVersion]);
+  }, [pathname, isPublic, authed, principal, sessionVersion, checkins]);
 
   async function onCheckin() {
     try {
       await checkin();
-      const s = await getVaultStatus();
-      setStatus(s.status);
       notify("success", "Checked in — deadline extended.");
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Check-in failed.");

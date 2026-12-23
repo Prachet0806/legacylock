@@ -43,6 +43,7 @@ export default function BeneficiaryLogin() {
       {!token && <><label className="label" htmlFor="beneficiary-email">Email</label><input id="beneficiary-email" className="input" type="email" autoComplete="email" required value={email} onChange={(e)=>setEmail(e.target.value)}/><label className="label mt-3" htmlFor="recipient-id">Recipient ID (optional)</label><input id="recipient-id" className="input" type="number" min="1" step="1" value={recipientId} onChange={(e)=>setRecipientId(e.target.value)} /><p className="supporting mt-2">If you belong to several vaults, enter the recipient ID from your invitation to request one specific link.</p></>}
       <button className="btn-primary mt-4" disabled={busy}>{busy ? "Please wait…" : token ? "Confirm sign-in" : "Email a sign-in link"}</button>
     </form>}
+    {!signedIn && <p className="supporting mt-4">Do you have your own vault? <Link className="underline" href="/">Sign in as an owner</Link>.</p>}
     <p className="mt-4" role="status">{message}</p>{signedIn && <Link className="btn-primary mt-4" href="/recovery">Continue to recovery</Link>}
   </main>;
 }

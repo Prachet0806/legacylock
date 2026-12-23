@@ -177,6 +177,7 @@ Deferred product extensions remain E01 full VMK rotation (subject to the P0-2 re
 | Competing rewrite definitions or preview→production route | Cookie/auth break or data leak | One authoritative `/api` route and isolated preview E2E test. |
 | Custom Shamir/envelope flaw or false revocation claim | Confidentiality/recovery failure | Independent review, required fixes and honest release promise. |
 | Provider accepted but email absent; Resend quota exhausted | Beneficiary lockout or late notice | Inbox pilot, quota model, dead-letter alert and reconciliation. |
+| **Business model:** a recipient's email address stops working after the owner is gone | Permanent recipient lockout; a new address cannot be verified safely | Owner reminders to confirm addresses; before launch, disclose the limit or fund a manual identity-check process. |
 | Five-minute public probes miss worker failure | Silent recovery degradation | Faster authenticated recovery alert and fault-injection proof. |
 | Lockfile drift, new dependency advisories or hidden diagnostics | Unreviewed build | Locked Linux audits and quality ratchet. |
 

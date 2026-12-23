@@ -66,7 +66,7 @@ The vault passphrase is a separate cryptographic unlock secret. It is processed 
 
 ## Owner Password Recovery
 
-Account login-password recovery is permitted. The owner requests an emailed link at `/reset-password`. The link is single-use, works for one hour, and is sent at most once every five minutes. A reset signs the owner out on all devices. The response never shows whether an account exists. Whoever controls the mailbox can reset the login password, but still needs the vault passphrase to decrypt anything.
+Account login-password recovery is permitted. The owner requests an emailed link at `/reset-password`. The link is single-use, works for one hour, and is sent at most once every five minutes. A reset signs the owner out on all devices. The response never shows whether an account exists. Whoever controls the mailbox can reset the login password, but still needs the vault passphrase to decrypt anything. After a reset, manual release is refused for 72 hours and the owner is emailed; the check-in schedule is not affected.
 
 Recovery of lost vault cryptographic material is not.
 

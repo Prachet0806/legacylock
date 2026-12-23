@@ -9,16 +9,15 @@ import {
   getHeartbeat,
   getVaultStatus,
   manualTrigger,
-  nextDeadline,
   putHeartbeat,
   type HeartbeatConfig,
   type VaultStatus,
 } from "../../lib/client";
 import { Modal, Spinner, StatusChip } from "../../components/ui";
-import { StateTimeline, formatCountdown, stateTone } from "../../components/vault-ui";
+import { CheckinDeadline, StateTimeline, stateTone } from "../../components/vault-ui";
 import { ReleaseBlockedNotice } from "../../components/security";
 import { useToast } from "../../components/toast";
-import { getReadiness, type Readiness } from "../../lib/api/owner";
+import { CHECKED_IN_EVENT, getReadiness, type Readiness } from "../../lib/api/owner";
 import { ApiError } from "../../lib/api/transport";
 
 export default function HeartbeatPage() {
@@ -30,6 +29,7 @@ export default function HeartbeatPage() {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [showTrigger, setShowTrigger] = useState(false);
+  const [triggerError, setTriggerError] = useState("");
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -50,10 +50,16 @@ export default function HeartbeatPage() {
     refresh()
       .catch((e) => setErr(e instanceof Error ? e.message : "Load failed"))
       .finally(() => setLoading(false));
+    const onCheckedIn = () => {
+      setCheckinError("");
+      refresh().catch((e) => setErr(e instanceof Error ? e.message : "Load failed"));
+    };
+    window.addEventListener(CHECKED_IN_EVENT, onCheckedIn);
+    return () => window.removeEventListener(CHECKED_IN_EVENT, onCheckedIn);
   }, []);
 
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    const t = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(t);
   }, []);
 
@@ -72,7 +78,6 @@ export default function HeartbeatPage() {
     setCheckinError("");
     try {
       await checkin();
-      await refresh();
       notify("success", "Checked in — deadline extended.");
     } catch (e) {
       const detail = e instanceof Error ? e.message : "Check-in failed. Please try again.";
@@ -80,17 +85,23 @@ export default function HeartbeatPage() {
     }
   }
 
+  function closeTrigger() {
+    setShowTrigger(false);
+    setPassword("");
+    setConfirm(false);
+    setTriggerError("");
+  }
+
   async function onTrigger() {
     setBusy(true);
+    setTriggerError("");
     try {
       await manualTrigger(password, true);
-      setShowTrigger(false);
-      setPassword("");
-      setConfirm(false);
+      closeTrigger();
       await refresh();
       notify("success", "Vault released. Notices have been queued for accepted beneficiaries.");
     } catch(e) {
-      notify("error", e instanceof Error ? e.message : "Trigger failed");
+      setTriggerError((e instanceof Error && e.message) || "The vault could not be released.");
     } finally {
       setPassword("");
       setBusy(false);
@@ -148,16 +159,13 @@ export default function HeartbeatPage() {
         {status?.armed === false && state !== "triggered" ? <>
           <p className="mt-6 text-2xl font-medium">Check-in plan not armed</p>
           <p className="supporting mt-2">Complete recovery readiness, then check in to start your schedule.</p>
-        </> : <>
-          <p className="mt-6 font-mono text-5xl font-bold tabular-nums tracking-tight" aria-live="off">
-            {formatCountdown(nextDeadline(cfg), now)}
-          </p>
-          <p className="supporting mt-2">until check-in</p>
-        </>}
+        </> : state === "triggered" ? (
+          <p className="supporting mt-6">Check-ins have ended.</p>
+        ) : <div className="mt-6"><CheckinDeadline heartbeat={cfg} now={now} /></div>}
         {status?.armed === false && readiness && !recoveryReady ? (
           <Link className="btn-primary mt-6 min-w-44" href="/settings/security">Review recovery readiness</Link>
-        ) : (
-          <button type="button" className="btn-primary mt-6 min-w-44" disabled={state === "triggered"} onClick={onCheckin}>
+        ) : state !== "triggered" && (
+          <button type="button" className="btn-primary mt-6 min-w-44" onClick={onCheckin}>
             <CheckCircle2 className="h-4 w-4" />
             Check in now
           </button>
@@ -199,7 +207,7 @@ export default function HeartbeatPage() {
         <div className="flex items-center justify-between gap-3">
           <h2 className="font-semibold">Schedule</h2>
           {!editing && (
-            <button type="button" className="inline-flex items-center gap-1 text-sm text-muted hover:text-text" onClick={() => {
+            <button type="button" className="btn-text" onClick={() => {
               setIntervalDays(String(cfg?.interval_days ?? 30));
               setGraceDays(String(cfg?.grace_days ?? 7));
               setEditing(true);
@@ -251,8 +259,7 @@ export default function HeartbeatPage() {
           Release vault now
         </h2>
         <p className="supporting mt-1">
-          Releases access for your trusted people immediately. Requires your login password and explicit
-          confirmation. Safe to trigger twice.
+          Gives your trusted people access right away. This is permanent and cannot be undone.
         </p>
         <button
           type="button"
@@ -267,9 +274,10 @@ export default function HeartbeatPage() {
       {err && <p role="alert" className="mt-4 text-sm text-danger">{err}</p>}
 
       {showTrigger && (
-        <Modal title="Trigger vault release?" onClose={() => {setShowTrigger(false);setPassword("");setConfirm(false);}}>
+        <Modal title="Trigger vault release?" onClose={closeTrigger}>
           <p className="mb-4 text-sm leading-relaxed text-muted">
-            This releases access and queues notices for accepted beneficiaries. Enter your login password and confirm.
+            <strong className="text-text">This cannot be undone.</strong> Your trusted people get access and are
+            emailed. After that you cannot check in, or add or change messages. Enter your login password to confirm.
           </p>
           <label className="label" htmlFor="trigger-pass">Login password</label>
           <input
@@ -287,10 +295,11 @@ export default function HeartbeatPage() {
               checked={confirm}
               onChange={(e) => setConfirm(e.target.checked)}
             />
-            I understand this releases access for my trusted people
+            I understand this permanently releases access for my trusted people
           </label>
+          {triggerError && <p role="alert" className="mt-3 text-sm text-danger">{triggerError}</p>}
           <div className="mt-4 flex justify-end gap-2">
-            <button type="button" className="btn-ghost text-sm" onClick={() => {setShowTrigger(false);setPassword("");setConfirm(false);}}>
+            <button type="button" className="btn-ghost text-sm" onClick={closeTrigger}>
               Cancel
             </button>
             <button

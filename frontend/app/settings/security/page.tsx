@@ -17,10 +17,10 @@ export default function SecurityCenterPage(){
      await verifyRecovery(shares,state.threshold,state.generation,{v:m.crypto_version,algo:"AES-256-GCM",kdf:null,iv_b64:ivOf(m.crypto_metadata),wrapped_mek_b64:m.wrapped_mek,ciphertext_b64:m.ciphertext});
      await reportDrill({material_revision:state.material_revision,assignment_signature:state.assignment_signature,generation:state.generation});
      await reload();
-   }catch(e){setError(e instanceof Error?e.message:"Drill failed");}
+   }catch(e){setError((e instanceof Error&&e.message)||"These shares did not open the sample message. Check that both belong to this vault.");}
    finally{setShares(old=>old.map(()=>""));setBusy(false);}
  }
- return <main className="mx-auto max-w-2xl px-4 py-8"><Link href="/settings" className="text-sm text-muted">Back to settings</Link><h1 className="page-title mt-3">Recovery readiness</h1>
+ return <main className="mx-auto max-w-2xl px-4 py-8"><Link href="/settings" className="btn-text">Back to settings</Link><h1 className="page-title mt-3">Recovery readiness</h1>
  <p className="supporting mt-3">Enrollment, share assignments, and a recovery drill are separate evidence. Mailbox access alone cannot decrypt your vault.</p>
  {error&&<p role="alert" className="mt-4 text-danger">{error}</p>}
  {!state?<p className="mt-6">Loading current evidence…</p>:<>

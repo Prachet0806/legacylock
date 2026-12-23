@@ -69,7 +69,7 @@ test("3-of-5: setup -> non-prefix subset recovery -> decrypt", async ({
 
   // --- One message, one beneficiary, manual trigger ---
   await page.getByRole("button", { name: "New secret" }).click();
-  await page.getByLabel("Label").fill(LABEL);
+  await page.getByLabel("Title").fill(LABEL);
   await page.getByLabel("Secret text").fill(BODY);
   await page.getByRole("button", { name: "Encrypt and save" }).click();
   await expect(page.getByText(LABEL)).toBeVisible();

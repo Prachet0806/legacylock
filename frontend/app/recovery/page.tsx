@@ -145,7 +145,7 @@ export default function RecoveryPage() {
       const n = failures + 1;
       setFailures(n);
       if (n >= MAX_LOCAL_FAILURES) setLockedUntil(Date.now() + LOCAL_LOCKOUT_MS);
-      setErr(e instanceof Error ? e.message : "Decrypt failed — shares may not match this vault.");
+      setErr((e instanceof Error && e.message) || "This message could not be opened. The shares may not match this vault.");
     } finally {
       setBusy(false);
     }

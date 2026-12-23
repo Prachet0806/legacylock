@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowRight, Link2, Send, UserPlus, UserX, Users } from "lucide-react";
+import { ArrowRight, Link2, Pencil, Send, UserPlus, UserX, Users } from "lucide-react";
 import { clsx } from "clsx";
 import {
   addBeneficiary,
@@ -11,9 +11,10 @@ import {
   getRecoveryPolicy,
   inviteBeneficiary,
   listBeneficiaries,
+  updateBeneficiary,
   type Beneficiary,
 } from "../../lib/client";
-import { Avatar, CopyButton, EmptyState, Modal, Spinner, StatusChip } from "../../components/ui";
+import { Avatar, CopyButton, EmptyState, LoadError, Modal, Spinner, StatusChip } from "../../components/ui";
 import { RecoveryReadiness } from "../../components/vault-ui";
 import { useToast } from "../../components/toast";
 import { getReadiness } from "../../lib/api/owner";
@@ -48,8 +49,8 @@ function ShareAssign({
       await assignShare(b.id, Number(idx));
       notify("success", `${b.name} assigned share ${idx}.`);
       onAssigned();
-    } catch {
-      notify("error", "Share index already taken or invalid.");
+    } catch (e) {
+      notify("error", (e instanceof Error && e.message) || "The share could not be assigned.");
     }
   }
   return (
@@ -73,10 +74,60 @@ function ShareAssign({
   );
 }
 
-function PersonCard({ b, total, onInvite, onRemove, onAssigned }: {
+function EditPerson({ b, onClose, onSaved }: { b: Beneficiary; onClose: () => void; onSaved: () => Promise<void> }) {
+  const { notify } = useToast();
+  const [name, setName] = useState(b.name);
+  const [email, setEmail] = useState(b.email);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const emailChanged = email.trim().toLowerCase() !== b.email;
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setErr("");
+    setBusy(true);
+    try {
+      await updateBeneficiary(b.id, { name: name.trim(), email: email.trim() });
+      onClose();
+      notify("success", emailChanged ? `Saved. Now send ${name.trim()} a new invitation.` : "Changes saved.");
+      await onSaved();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Changes could not be saved.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title={`Edit ${b.name}`} onClose={onClose}>
+      <form className="flex flex-col gap-3" onSubmit={onSubmit}>
+        <div>
+          <label className="label" htmlFor="edit-name">Name</label>
+          <input id="edit-name" className="input" required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div>
+          <label className="label" htmlFor="edit-email">Email</label>
+          <input id="edit-email" className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        </div>
+        {emailChanged && (
+          <p role="status" className="text-sm leading-relaxed text-warn">
+            Changing the email cancels this person&apos;s invitation and access. Send them a new invitation afterwards.
+            {b.share_index !== null && " You also need to run the recovery drill again. Until both are done, your vault may not be able to release."}
+          </p>
+        )}
+        {err && <p role="alert" className="text-sm text-danger">{err}</p>}
+        <div className="mt-1 flex justify-end gap-2">
+          <button type="button" className="btn-ghost text-sm" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn-primary text-sm" disabled={busy || !name.trim()}>Save changes</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function PersonCard({ b, total, onInvite, onEdit, onRemove, onAssigned }: {
   b: Beneficiary;
   total: number;
   onInvite: () => void;
+  onEdit: () => void;
   onRemove: () => void;
   onAssigned: () => void;
 }) {
@@ -107,7 +158,7 @@ function PersonCard({ b, total, onInvite, onRemove, onAssigned }: {
         </span>
         <button
           type="button"
-          className="ml-auto inline-flex items-center gap-1 font-medium text-muted hover:text-text"
+          className="btn-text ml-auto pl-3 font-medium"
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
         >
@@ -117,7 +168,7 @@ function PersonCard({ b, total, onInvite, onRemove, onAssigned }: {
       </div>
 
       {/* Lifecycle */}
-      <ol className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]" aria-label={`Setup progress for ${b.name}`}>
+      <ol className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" aria-label={`Setup progress for ${b.name}`}>
         {steps.map((s, i) => (
           <li key={s.label} className="flex items-center gap-1.5">
             <span className={clsx("font-medium", s.done ? "text-success" : "text-faint")}>
@@ -130,9 +181,15 @@ function PersonCard({ b, total, onInvite, onRemove, onAssigned }: {
 
       {expanded && (
         <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-3">
-          <button type="button" className="btn-ghost !rounded-lg px-2.5 py-1.5 text-xs" title="Send invitation" onClick={onInvite}>
-            <Send className="h-3.5 w-3.5" />
-            Invite
+          {b.invitation_status !== "accepted" && (
+            <button type="button" className="btn-ghost !rounded-lg px-2.5 py-1.5 text-xs" onClick={onInvite}>
+              <Send className="h-3.5 w-3.5" />
+              {b.invitation_status === "pending" ? "Invite" : "Invite again"}
+            </button>
+          )}
+          <button type="button" className="btn-ghost !rounded-lg px-2.5 py-1.5 text-xs" aria-label={`Edit ${b.name}`} onClick={onEdit}>
+            <Pencil className="h-3.5 w-3.5" />
+            Edit
           </button>
           <button
             type="button"
@@ -161,7 +218,9 @@ export default function BeneficiariesPage() {
   const [err, setErr] = useState("");
   const [link, setLink] = useState("");
   const [confirmRemove, setConfirmRemove] = useState<Beneficiary | null>(null);
+  const [editing, setEditing] = useState<Beneficiary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [vaultInitialized, setVaultInitialized] = useState<boolean | null>(null);
 
   async function refresh() {
@@ -175,12 +234,16 @@ export default function BeneficiariesPage() {
         setThreshold(policy.recovery_threshold);
         setTotal(policy.recovery_total);
       }
+      setLoadFailed(false);
+    } catch (e) {
+      setLoadFailed(true);
+      throw e;
     } finally {
       setLoading(false);
     }
   }
   useEffect(() => {
-    refresh().catch((e) => setErr(e instanceof Error ? e.message : "Load failed"));
+    refresh().catch(() => {});
   }, []);
 
   async function onAdd() {
@@ -203,8 +266,8 @@ export default function BeneficiariesPage() {
       setLink(r.invitation_link ?? "");
       await refresh();
       notify("success", r.invitation_link ? `Invitation link ready for ${b.name}.` : `Invitation email queued for ${b.name}.`);
-    } catch {
-      notify("error", "Invite failed.");
+    } catch (e) {
+      notify("error", (e instanceof Error && e.message) || "The invitation could not be sent.");
     }
   }
 
@@ -215,8 +278,8 @@ export default function BeneficiariesPage() {
       setConfirmRemove(null);
       await refresh();
       notify("success", "Trusted person removed.");
-    } catch {
-      notify("error", "Remove failed.");
+    } catch (e) {
+      notify("error", (e instanceof Error && e.message) || "This person could not be removed.");
     }
   }
 
@@ -239,7 +302,7 @@ export default function BeneficiariesPage() {
         </button>
       </div>
 
-      <div className="mt-6">
+      {!loadFailed && <div className="mt-6">
         {vaultInitialized === false ? <div className="surface-lg">
           <h2 className="section-title">Recovery shares come after vault setup</h2>
           <p className="supporting mt-2">You can add trusted people now. Set up your vault from the dashboard before assigning shares.</p>
@@ -250,7 +313,7 @@ export default function BeneficiariesPage() {
             Assignment metadata · {threshold} of {total} {total === 1 ? "person" : "people"} required
           </p>
         </>}
-      </div>
+      </div>}
 
       {showAdd && (
         <div className="surface-lg mt-4">
@@ -281,6 +344,8 @@ export default function BeneficiariesPage() {
             <Spinner />
             Loading trusted people…
           </div>
+        ) : loadFailed ? (
+          <LoadError title="Your trusted people could not be loaded" onRetry={() => refresh().catch(() => {})} />
         ) : rows.length === 0 ? (
           <EmptyState
             icon={<Users className="h-6 w-6" />}
@@ -295,6 +360,7 @@ export default function BeneficiariesPage() {
                 b={b}
                 total={total}
                 onInvite={() => onInvite(b)}
+                onEdit={() => setEditing(b)}
                 onRemove={() => setConfirmRemove(b)}
                 onAssigned={refresh}
               />
@@ -313,6 +379,8 @@ export default function BeneficiariesPage() {
           <div><CopyButton text={link} label="Copy link" /></div>
         </div>
       )}
+
+      {editing && <EditPerson b={editing} onClose={() => setEditing(null)} onSaved={refresh} />}
 
       {confirmRemove && (
         <Modal title="Remove trusted person" onClose={() => setConfirmRemove(null)}>

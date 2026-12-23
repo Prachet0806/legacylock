@@ -84,11 +84,11 @@ export function ReleaseBlockedNotice() {
 export function EncryptionNotice({ compact = false }: { compact?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className={compact ? "" : "rounded-xl bg-raised/50 px-3 py-2"}>
+    <div className={compact ? "" : "rounded-xl bg-raised/50 px-3"}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-1.5 text-xs text-muted hover:text-text"
+        className="flex min-h-10 w-full items-center gap-1.5 text-xs text-muted hover:text-text"
         aria-expanded={open}
       >
         <Lock className="h-3.5 w-3.5 text-success" />
@@ -96,19 +96,49 @@ export function EncryptionNotice({ compact = false }: { compact?: boolean }) {
         <Info className="h-3.5 w-3.5 text-faint" />
       </button>
       {open && (
-        <div className="mt-2 text-xs leading-relaxed text-muted">
+        <div className="pb-3 text-xs leading-relaxed text-muted">
           <p className="font-medium text-text">Why is this private?</p>
-          <p className="mt-1">Your message is encrypted in this browser before LegacyLock receives it.</p>
+          <p className="mt-1">The text of your message is encrypted in this browser before LegacyLock receives it.</p>
           <p className="mt-1">LegacyLock never receives:</p>
           <ul className="mt-1 list-disc pl-4">
-            <li>your message</li>
+            <li>the text of your messages</li>
             <li>your vault passphrase</li>
             <li>your vault key</li>
             <li>your recovery shares</li>
           </ul>
+          <p className="mt-2">LegacyLock can see each message&apos;s title and category, when you saved it, and the names and emails of your trusted people.</p>
         </div>
       )}
     </div>
+  );
+}
+
+export type SetupStep = { label: string; hint: string; href: string; done: boolean };
+
+/** The whole path from an empty vault to one that can release, in order. The first open step is highlighted. */
+export function SetupPath({ steps }: { steps: SetupStep[] }) {
+  const next = steps.findIndex((step) => !step.done);
+  return (
+    <ol className="flex flex-col gap-1">
+      {steps.map((step, i) => (
+        <li key={step.label}>
+          <Link
+            href={step.href}
+            aria-current={i === next ? "step" : undefined}
+            className={clsx("flex min-h-12 items-center gap-3 rounded-lg border px-3 py-2 transition-colors hover:bg-raised", i === next ? "border-accent bg-raised/60" : "border-transparent")}
+          >
+            <span className={clsx("flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold", step.done ? "bg-success text-[rgb(var(--status-ink))]" : "border border-border text-muted")} aria-hidden="true">
+              {step.done ? "✓" : i + 1}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-medium">{step.label}<span className="sr-only">{step.done ? " (done)" : " (to do)"}</span></span>
+              {!step.done && <span className="mt-0.5 block text-xs leading-relaxed text-muted">{step.hint}</span>}
+            </span>
+            {i === next && <span className="text-xs font-medium text-accent">Next</span>}
+          </Link>
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -119,8 +149,8 @@ export function SecurityChecklist({ items }: { items: { label: string; ok: boole
         <li key={i.label} className="flex items-center gap-2.5 text-sm">
           <span
             className={clsx(
-              "flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold",
-              i.ok ? "bg-success/15 text-success" : "bg-raised text-faint",
+              "flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+              i.ok ? "bg-success text-[rgb(var(--status-ink))]" : "bg-raised text-muted",
             )}
             aria-hidden="true"
           >

@@ -8,7 +8,7 @@ import { AlertOctagon, ArrowRight, KeyRound, Lock, ShieldCheck, Trash2 } from "l
 import { CRYPTO_VERSION, assertEpoch, currentEpoch, materialRevision, rewrap, subscribe, isUnlocked } from "../../lib/crypto-session";
 import { getCryptoMaterial, putCryptoMaterial, wipeVault } from "../../lib/client";
 import { useVault } from "../../lib/store/vault-context";
-import { Modal, Spinner } from "../../components/ui";
+import { Modal, PassphraseStrength, SecretInput, Spinner } from "../../components/ui";
 import { useToast } from "../../components/toast";
 import {sessionChanged} from "../../lib/api/transport";
 
@@ -63,8 +63,8 @@ export default function SettingsPage() {
       });
       sessionChanged();
       notify("success", "Passphrase changed. Same vault key, new wrapping.");
-    } catch {
-      notify("error", "Passphrase change failed.");
+    } catch (e) {
+      notify("error", (e instanceof Error && e.message) || "The passphrase could not be changed.");
     } finally {
       // Drop both copies from state whether it worked or not.
       setNewPass("");
@@ -81,8 +81,8 @@ export default function SettingsPage() {
       setWipePass("");
       setWipeText("");
       notify("success", "All messages wiped.");
-    } catch {
-      notify("error", "Wipe failed — wrong password?");
+    } catch (e) {
+      notify("error", (e instanceof Error && e.message) || "The messages could not be deleted.");
     } finally {
       setWiping(false);
       setWipePass(""); setWipeText("");
@@ -119,11 +119,12 @@ export default function SettingsPage() {
           </div>
           <div>
             <label className="label" htmlFor="new-pass">New passphrase (12+ chars)</label>
-            <input id="new-pass" type="password" className="input" autoComplete="new-password" value={newPass} onChange={(e) => setNewPass(e.target.value)} />
+            <SecretInput id="new-pass" autoComplete="new-password" value={newPass} onChange={(e) => setNewPass(e.target.value)} />
+            <PassphraseStrength value={newPass} />
           </div>
           <div className="mt-2">
             <label className="label" htmlFor="new-pass-confirm">Confirm new passphrase</label>
-            <input id="new-pass-confirm" type="password" className="input" autoComplete="new-password" value={confirmPass} onChange={(e) => setConfirmPass(e.target.value)} />
+            <SecretInput id="new-pass-confirm" autoComplete="new-password" value={confirmPass} onChange={(e) => setConfirmPass(e.target.value)} />
           </div>
           <div className="mt-3">
             <button type="button" className="btn-primary text-sm" disabled={busy || !unlocked} onClick={onRewrap}>

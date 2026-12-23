@@ -90,7 +90,7 @@ test("golden path: encrypt -> trigger -> 2-share recovery -> decrypt", async ({
   await expect(page.getByRole("button", { name: "New secret" })).toBeVisible();
   for (const m of MESSAGES) {
     await page.getByRole("button", { name: "New secret" }).click();
-    await page.getByLabel("Label").fill(m.label);
+    await page.getByLabel("Title").fill(m.label);
     await page.getByLabel("Secret text").fill(m.body);
     await page.getByRole("button", { name: "Encrypt and save" }).click();
     await expect(page.getByText(m.label)).toBeVisible();

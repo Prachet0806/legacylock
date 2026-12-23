@@ -1,6 +1,7 @@
 "use client";
 
 import { clsx } from "clsx";
+import { nextDeadline, type HeartbeatConfig } from "../lib/api/owner";
 
 export type VaultState = "active" | "grace" | "triggered";
 
@@ -28,7 +29,7 @@ export function StateTimeline({ state }: { state: VaultState | string | null }) 
                 i < idx && "bg-success text-[rgb(var(--status-ink))]",
                 i === idx && s === "active" && "bg-success text-[rgb(var(--status-ink))]",
                 i === idx && s === "grace" && "bg-warn text-[rgb(var(--status-ink))]",
-                i === idx && s === "triggered" && "bg-danger text-white",
+                i === idx && s === "triggered" && "bg-danger text-[rgb(var(--status-ink))]",
                 (i > idx || idx === -1) && "border border-border bg-raised text-muted",
               )}
               aria-current={i === idx ? "step" : undefined}
@@ -46,16 +47,40 @@ export function StateTimeline({ state }: { state: VaultState | string | null }) 
   );
 }
 
-export function formatCountdown(target: string | null, now = Date.now()): string {
-  if (!target) return "—";
-  const ms = new Date(target).getTime() - now;
-  if (ms <= 0) return "due now";
-  const d = Math.floor(ms / 86400000);
-  const h = Math.floor((ms % 86400000) / 3600000);
-  const m = Math.floor((ms % 3600000) / 60000);
-  const s = Math.floor((ms % 60000) / 1000);
-  if (d > 0) return `${d}d ${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+function dayAndMonth(date: Date, now: number): string {
+  const year = date.getFullYear() === new Date(now).getFullYear() ? undefined : "numeric";
+  return date.toLocaleDateString(undefined, { day: "numeric", month: "long", year });
+}
+
+function timeLeft(ms: number): string {
+  const hours = Math.floor(ms / 3_600_000);
+  if (hours < 1) return "less than an hour";
+  if (hours < 48) return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  return `${Math.round(hours / 24)} days`;
+}
+
+/** The next check-in date or, once that is missed, the date the vault releases. */
+export function CheckinDeadline({ heartbeat, now }: { heartbeat: HeartbeatConfig | null; now: number }) {
+  const release = heartbeat?.release_at ?? null;
+  const target = release ?? nextDeadline(heartbeat);
+  if (!target) return <p className="supporting">You have not checked in yet.</p>;
+  const date = new Date(target);
+  const left = date.getTime() - now;
+  const day = dayAndMonth(date, now);
+  const time = date.toLocaleTimeString(undefined, { timeStyle: "short" });
+  const [title, detail] = release
+    ? left <= 0
+      ? ["Your vault is due for release", "The release time has passed. Check in now if you still can."]
+      : [`Your vault releases on ${day}`, `You missed a check-in. Your trusted people get access at ${time} that day, in ${timeLeft(left)}, unless you check in first.`]
+    : left <= 0
+      ? ["Your check-in is overdue", `It was due on ${day} at ${time}. Check in now.`]
+      : [`Check in by ${day}`, `You have ${timeLeft(left)} left.`];
+  return (
+    <div>
+      <p className="text-2xl font-medium tracking-tight text-balance sm:text-3xl">{title}</p>
+      <p className={clsx("supporting mt-2 max-w-md", (release || left <= 0) && "!text-danger")}>{detail}</p>
+    </div>
+  );
 }
 
 export function RecoveryReadiness({ assigned, threshold, total }: { assigned: number; threshold: number; total: number }) {

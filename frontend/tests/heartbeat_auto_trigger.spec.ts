@@ -80,7 +80,7 @@ test("auto path: heartbeat 30/7 -> grace -> checkin cancels -> triggered -> reco
   // --- Owner: one encrypted message ---
   await expect(page.getByRole("button", { name: "New secret" })).toBeVisible();
   await page.getByRole("button", { name: "New secret" }).click();
-  await page.getByLabel("Label").fill(LABEL);
+  await page.getByLabel("Title").fill(LABEL);
   await page.getByLabel("Secret text").fill(BODY);
   await page.getByRole("button", { name: "Encrypt and save" }).click();
   await expect(page.getByText(LABEL)).toBeVisible();

@@ -9,6 +9,7 @@ import {
   KeyRound,
   Lock,
   Mail,
+  Pencil,
   Plus,
   Search,
   Trash2,
@@ -25,10 +26,11 @@ import {
   ivOf,
   listMessages,
   MESSAGE_CATEGORIES,
+  updateMessage,
   type MessageMeta,
 } from "../../lib/client";
 import { useVault } from "../../lib/store/vault-context";
-import { CopyButton, EmptyState, Modal, Spinner } from "../../components/ui";
+import { CopyButton, EmptyState, LoadError, Modal, SecretInput, Spinner } from "../../components/ui";
 import { EncryptionNotice } from "../../components/security";
 import { useToast } from "../../components/toast";
 
@@ -36,7 +38,9 @@ function categoryLabel(c: string): string {
   return c.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
 }
 
-function SecretViewer({ label, text, onClose }: { label: string; text: string; onClose: () => void }) {
+type OpenedMessage = { id: number; label: string; text: string; category: string };
+
+function SecretViewer({ label, text, onClose, onEdit }: { label: string; text: string; onClose: () => void; onEdit?: () => void }) {
   const [revealed, setRevealed] = useState(false);
   if (!revealed) {
     return (
@@ -66,6 +70,12 @@ function SecretViewer({ label, text, onClose }: { label: string; text: string; o
       <pre className="whitespace-pre-wrap rounded-xl bg-raised p-4 text-sm leading-relaxed">{text}</pre>
       <div className="mt-3 flex justify-end gap-2">
         <CopyButton text={text} label="Copy" />
+        {onEdit && (
+          <button type="button" className="btn-ghost text-sm" onClick={onEdit}>
+            <Pencil className="h-3.5 w-3.5" />
+            Edit
+          </button>
+        )}
         <button type="button" className="btn-ghost text-sm" onClick={onClose}>
           <Lock className="h-3.5 w-3.5" />
           Lock
@@ -89,7 +99,9 @@ export default function VaultPage() {
   const [body, setBody] = useState("");
   const [category, setCategory] = useState<string>("personal");
   const [saving, setSaving] = useState(false);
-  const [opened, setOpened] = useState<{ label: string; text: string } | null>(null);
+  const [opened, setOpened] = useState<OpenedMessage | null>(null);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [openingId, setOpeningId] = useState<number | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [loadingList, setLoadingList] = useState(false);
@@ -115,6 +127,10 @@ export default function VaultPage() {
       setReleased(status.status === "triggered");
       setMessages(old=>beforeId?[...old,...rows]:rows);
       setHasMore(rows.length === 50);
+      setLoadFailed(false);
+    } catch (e) {
+      if (!beforeId && epoch === currentEpoch()) setLoadFailed(true);
+      throw e;
     } finally {
       setLoadingList(false);
     }
@@ -142,9 +158,11 @@ export default function VaultPage() {
         vmk_kdf_salt_b64: mat.vmk_kdf_salt,
         vmk_kdf_parameters: mat.vmk_kdf_parameters,
       });
-      await refresh();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Unlock failed");
+      // WebCrypto reports a wrong passphrase as an OperationError with an empty message.
+      setErr(e instanceof DOMException
+        ? "That passphrase did not unlock your vault. Check it and try again. It is not your login password."
+        : e instanceof Error ? e.message : "Unlock failed");
     } finally {
       // Always drop the passphrase from memory-backed state, success or not.
       setPassphrase("");
@@ -152,32 +170,49 @@ export default function VaultPage() {
     }
   }
 
-  async function onCreate() {
+  function closeForm() {
+    setShowForm(false);
+    setEditingId(null);
+    setLabel("");
+    setBody("");
+  }
+
+  function onEdit(message: OpenedMessage) {
+    setErr("");
+    setLabel(message.label);
+    setBody(message.text);
+    setCategory(message.category);
+    setEditingId(message.id);
+    setOpened(null);
+    setShowForm(true);
+    window.scrollTo({ top: 0 });
+  }
+
+  async function onSubmit() {
     setErr("");
     setSaving(true);
     try {
-      if (!label.trim() || !body.trim()) throw new Error("Label and secret text are required.");
+      if (!label.trim() || !body.trim()) throw new Error("A title and secret text are required.");
       const before = currentEpoch();
       const revision = materialRevision();
       const payload = await encryptWithSession(body);
       assertEpoch(before);
-      await createMessage({
+      const message = {
         material_revision: revision,
         label: label.trim(),
         ciphertext: payload.ciphertext_b64,
         wrapped_mek: payload.wrapped_mek_b64,
         crypto_metadata: { iv: payload.iv_b64, v: payload.v },
         category,
-        coverage_tags: [],
-      });
+      };
+      if (editingId) await updateMessage(editingId, message);
+      else await createMessage(message);
       assertEpoch(before);
-      setLabel("");
-      setBody("");
-      setShowForm(false);
-      await refresh();
+      closeForm();
       notify("success", "Message encrypted and saved.");
+      await refresh();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Create failed");
+      setErr(e instanceof Error ? e.message : "The message could not be saved.");
     } finally {
       setSaving(false);
     }
@@ -194,9 +229,9 @@ export default function VaultPage() {
         { v: m.crypto_version, algo: "AES-256-GCM", kdf: null, iv_b64: ivOf(m.crypto_metadata), wrapped_mek_b64: m.wrapped_mek, ciphertext_b64: m.ciphertext },
       );
       assertEpoch(before);
-      setOpened({ label: m.label, text });
+      setOpened({ id: m.id, label: m.label, text, category: m.category ?? "personal" });
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Decrypt failed");
+      setErr((e instanceof Error && e.message) || "This message could not be opened.");
     } finally {
       setOpeningId(null);
     }
@@ -208,14 +243,14 @@ export default function VaultPage() {
       await deleteMessage(id);
       await refresh();
       notify("success", "Message deleted.");
-    } catch {
-      notify("error", "Delete failed.");
+    } catch (e) {
+      notify("error", (e instanceof Error && e.message) || "The message could not be deleted.");
     }
   }
 
   useEffect(() => {
     if (unlocked) refresh().catch(() => {});
-    else { setOpened(null); setMessages([]); setBody(""); setLabel(""); setPassphrase(""); setShowForm(false); }
+    else { setOpened(null); setMessages([]); setLoadFailed(false); setPassphrase(""); closeForm(); }
   }, [unlocked]);
 
   const filtered = useMemo(
@@ -266,10 +301,8 @@ export default function VaultPage() {
               <EncryptionNotice />
               <div>
                 <label className="label" htmlFor="unlock-pass">Vault passphrase</label>
-                <input
+                <SecretInput
                   id="unlock-pass"
-                  type="password"
-                  className="input"
                   autoComplete="current-password"
                   value={passphrase}
                   onChange={(e) => setPassphrase(e.target.value)}
@@ -297,9 +330,9 @@ export default function VaultPage() {
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <div>
           <h1 className="page-title">Your Vault</h1>
-          <p className="supporting mt-1">{messages.length} loaded {messages.length === 1 ? "message" : "messages"} · Encrypted storage</p>
+          {!loadFailed && <p className="supporting mt-1">{messages.length} loaded {messages.length === 1 ? "message" : "messages"} · Encrypted storage</p>}
         </div>
-        <button type="button" className="btn-primary ml-auto text-sm" disabled={released} onClick={() => {setShowForm((v) => !v);setBody("");setLabel("");}}>
+        <button type="button" className="btn-primary ml-auto text-sm" disabled={released} onClick={() => { const open = !showForm; closeForm(); setShowForm(open); }}>
           {showForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
           {showForm ? "Close" : "New secret"}
         </button>
@@ -308,16 +341,21 @@ export default function VaultPage() {
       {released && <p className="mb-4 text-sm text-muted">This vault has been released. New secrets and key changes are disabled; existing secrets can be read or deleted.</p>}
       {showForm && !released && (
         <div className="surface-lg mb-6 flex flex-col gap-3">
+          {editingId && <h2 className="font-semibold">Edit message</h2>}
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="label" htmlFor="msg-label">Label</label>
+              <label className="label" htmlFor="msg-label">Title</label>
               <input
                 id="msg-label"
                 className="input"
-                placeholder="e.g. Bank credentials"
+                placeholder="e.g. House documents"
+                aria-describedby="msg-label-hint"
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
               />
+              <p id="msg-label-hint" className="mt-1.5 text-xs leading-relaxed text-muted">
+                Titles are not encrypted. Keep private details in the text below.
+              </p>
             </div>
             <div>
               <label className="label" htmlFor="msg-cat">Category</label>
@@ -349,9 +387,9 @@ export default function VaultPage() {
           </div>
           <EncryptionNotice />
           <div>
-            <button type="button" className="btn-primary text-sm" disabled={saving} onClick={onCreate}>
+            <button type="button" className="btn-primary text-sm" disabled={saving} onClick={onSubmit}>
               {saving && <Spinner />}
-              {saving ? "Encrypting…" : "Encrypt and save"}
+              {saving ? "Encrypting…" : editingId ? "Encrypt and save changes" : "Encrypt and save"}
             </button>
           </div>
         </div>
@@ -377,6 +415,8 @@ export default function VaultPage() {
           <Spinner />
           Loading messages…
         </div>
+      ) : loadFailed ? (
+        <LoadError title="Your messages could not be loaded" onRetry={() => refresh().catch(() => {})} />
       ) : filtered.length === 0 ? (
         <EmptyState
           icon={<Mail className="h-6 w-6" />}
@@ -402,7 +442,7 @@ export default function VaultPage() {
                     </div>
                     <button
                       type="button"
-                      className="shrink-0 px-2 py-1 text-xs font-medium text-muted transition-colors hover:text-text"
+                      className="btn-text shrink-0 px-2 font-medium"
                       disabled={openingId === m.id}
                       onClick={() => onOpen(m.id)}
                     >
@@ -410,7 +450,7 @@ export default function VaultPage() {
                     </button>
                     <button
                       type="button"
-                      className="shrink-0 rounded-lg p-1.5 text-faint transition-colors hover:bg-raised hover:text-text"
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-faint transition-colors hover:bg-raised hover:text-text"
                       aria-label={`Delete ${m.label}`}
                       title="Delete"
                       onClick={() => onDelete(m.id)}
@@ -427,7 +467,7 @@ export default function VaultPage() {
 
       {hasMore && <button className="btn-ghost mt-4" disabled={loadingList} onClick={()=>refresh(messages[messages.length-1]?.id).catch(e=>setErr(e.message))}>Load more messages</button>}
       {opened && (
-        <SecretViewer label={opened.label} text={opened.text} onClose={() => setOpened(null)} />
+        <SecretViewer label={opened.label} text={opened.text} onClose={() => setOpened(null)} onEdit={released ? undefined : () => onEdit(opened)} />
       )}
     </main>
   );

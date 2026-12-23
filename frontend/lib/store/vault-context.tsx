@@ -51,14 +51,15 @@ export function VaultProvider({ children }: { children: React.ReactNode }) {
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("focus", onReturn);
     window.addEventListener("pageshow", onReturn);
-    window.addEventListener("beforeunload", onUnload);
+    // Not beforeunload: that also fires when the owner then chooses to stay on the page.
+    window.addEventListener("pagehide", onUnload);
     const unsubscribe = subscribe(schedule);
     schedule();
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onReturn);
       window.removeEventListener("pageshow", onReturn);
-      window.removeEventListener("beforeunload", onUnload);
+      window.removeEventListener("pagehide", onUnload);
       if (timer) clearTimeout(timer);
       unsubscribe();
       window.removeEventListener("pointerdown", onActivity);

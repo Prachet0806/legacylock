@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from config import get_settings
 from db import SessionLocal
 from models import Beneficiary, BusinessEvent, DeliveryJob, HeartbeatConfig, Vault, VaultStatus
 from services.heartbeat_checker import check_heartbeat
@@ -75,6 +76,25 @@ def test_on_time_checks_keep_the_configured_deadline(
     assert run(days=6, hours=23) == ["grace_notify"]
     assert kinds() == ["grace_first", "grace_second", "grace_final"]
     assert run(days=7, minutes=1) == ["triggered"]
+
+
+def test_heartbeat_reports_when_an_overdue_vault_releases(
+    client: TestClient, release_ready: Headers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    arm(32)
+
+    def release_at() -> datetime | None:
+        value = client.get("/heartbeat", headers=release_ready).json()["release_at"]
+        return datetime.fromisoformat(value) if value else None
+
+    assert release_at() is None
+    assert run()[0] == "grace_started"
+    assert release_at() == NOW + timedelta(days=5)
+    monkeypatch.setattr(get_settings(), "release_hold", True)
+    assert release_at() is None
+    monkeypatch.undo()
+    assert client.post("/heartbeat/checkin", headers=release_ready).status_code == 200
+    assert release_at() is None
 
 
 def test_shorter_schedule_that_already_ran_out_is_refused(
@@ -286,6 +306,41 @@ def test_password_reset_replaces_password_and_ends_sessions(
 
     assert sign_in("TestPass123!Long") == 401
     assert sign_in(new) == 200
+    client.cookies.clear()
+
+
+def test_password_reset_pauses_manual_release_for_72_hours(
+    client: TestClient, release_ready: Headers
+) -> None:
+    from models import AuditEvent
+
+    email, new = owner_email(), "BrandNewPass123!"
+    client.post("/auth/password-reset/request", json={"email": email})
+    body = {"token": reset_token(), "password": new}
+    assert client.post("/auth/password-reset/confirm", json=body).status_code == 200
+    assert kinds().count("password_reset_done") == 1
+    signed_in = client.post("/auth/login", json={"email": email, "password": new})
+    assert signed_in.status_code == 200
+
+    def release() -> tuple[int, dict[str, Any]]:
+        response = client.post("/vault/trigger", json={"password": new, "confirm": True})
+        return int(response.status_code), dict(response.json())
+
+    def reset_was(ago: timedelta) -> None:
+        with SessionLocal() as db:
+            db.query(AuditEvent).filter_by(event_type="auth.password_reset").update(
+                {"timestamp": datetime.now(UTC) - ago}
+            )
+            db.commit()
+
+    status, body = release()
+    assert status == 409 and "reset recently" in body["detail"]
+    reset_was(timedelta(hours=71, minutes=59))
+    assert release()[0] == 409
+    reset_was(timedelta(hours=72, seconds=1))
+    assert release()[0] == 200
+    reset_was(timedelta(0))
+    assert release()[1]["already"] is True  # repeating a finished release stays safe
     client.cookies.clear()
 
 

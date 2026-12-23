@@ -2,25 +2,23 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowRight, CheckCircle2, Vault as VaultIcon } from "lucide-react";
-import { checkin, getHeartbeat, getStats, getVaultStatus, nextDeadline } from "../../lib/client";
-import { getReadiness, type Readiness } from "../../lib/api/owner";
+import { ArrowRight, CheckCircle2 } from "lucide-react";
+import { checkin, getHeartbeat, getStats, getVaultStatus, type HeartbeatConfig } from "../../lib/client";
+import { CHECKED_IN_EVENT, getReadiness, type Readiness } from "../../lib/api/owner";
 import { rawFetch } from "../../lib/api/transport";
 import { useToast } from "../../components/toast";
-import { ReleaseBlockedNotice, SecurityChecklist } from "../../components/security";
-import { formatCountdown, stateTone } from "../../components/vault-ui";
+import { ReleaseBlockedNotice, SetupPath, type SetupStep } from "../../components/security";
+import { CheckinDeadline, stateTone } from "../../components/vault-ui";
 import { StatusChip } from "../../components/ui";
 
 export default function Dashboard() {
   const { notify } = useToast();
   const [status, setStatus] = useState<string | null>(null);
   const [counts, setCounts] = useState<{ messages: number; beneficiaries: number } | null>(null);
-  const [deadline, setDeadline] = useState<string | null>(null);
-  const [lastCheckin, setLastCheckin] = useState<string | null>(null);
+  const [heartbeat, setHeartbeat] = useState<HeartbeatConfig | null>(null);
   const [recovery, setRecovery] = useState<Readiness | null>(null);
   const [recoveryError, setRecoveryError] = useState("");
   const [reloadVersion, setReloadVersion] = useState(0);
-  const [heartbeatArmed, setHeartbeatArmed] = useState<boolean | null>(null);
   const [checkinError, setCheckinError] = useState("");
   const [schedulerState, setSchedulerState] = useState<"running" | "delayed" | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -35,10 +33,7 @@ export default function Dashboard() {
       setCounts({ messages: s.message_count, beneficiaries: s.beneficiary_count });
     }).catch(() => { /* logged out — landing content still renders */ });
     getHeartbeat().then((hb) => {
-      if (cancelled) return;
-      setDeadline(nextDeadline(hb));
-      setLastCheckin(hb.last_check_in ?? null);
-      setHeartbeatArmed(hb.armed);
+      if (!cancelled) setHeartbeat(hb);
     }).catch(() => { /* heartbeat may not exist yet */ });
     getReadiness().then((readiness) => {
       if (!cancelled) setRecovery(readiness);
@@ -82,7 +77,21 @@ export default function Dashboard() {
   }, [reloadVersion]);
 
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
+    let cancelled = false;
+    const refresh = () => {
+      Promise.all([getHeartbeat(), getVaultStatus()]).then(([hb, vs]) => {
+        if (cancelled) return;
+        setHeartbeat(hb);
+        setStatus(vs.status);
+        setCheckinError("");
+      }).catch(() => { if (!cancelled) setReloadVersion((version) => version + 1); });
+    };
+    window.addEventListener(CHECKED_IN_EVENT, refresh);
+    return () => { cancelled = true; window.removeEventListener(CHECKED_IN_EVENT, refresh); };
+  }, []);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(t);
   }, []);
 
@@ -90,16 +99,14 @@ export default function Dashboard() {
     setCheckinError("");
     try {
       await checkin();
-      const [hb, vs] = await Promise.all([getHeartbeat(), getVaultStatus()]);
-      setDeadline(nextDeadline(hb));
-      setLastCheckin(hb.last_check_in ?? null);
-      setStatus(vs.status);
       notify("success", "Checked in — deadline extended.");
     } catch (e) {
       setCheckinError(e instanceof Error ? e.message : "Check-in failed. Please try again.");
     }
   }
 
+  const heartbeatArmed = heartbeat?.armed ?? null;
+  const lastCheckin = heartbeat?.last_check_in;
   const tone = stateTone(status);
   const heroLabel = status === "triggered" ? "RELEASED" : status === "grace" ? "GRACE PERIOD" : "ACTIVE";
   const needsVaultSetup = recovery?.initialized === false;
@@ -107,6 +114,16 @@ export default function Dashboard() {
     && recovery.ceremony_status === "READY"
     && recovery.quorum_assigned
     && recovery.owner_reported_drill !== null;
+  const needed = recovery?.threshold ?? 2;
+  const steps: SetupStep[] = [
+    { label: "Set up your vault", hint: "Choose a passphrase and save your recovery shares.", href: "/vault/setup", done: !!recovery?.initialized },
+    { label: "Write your first message", hint: "Anything your family would need to know.", href: "/vault", done: (counts?.messages ?? 0) > 0 },
+    { label: "Add the people you trust", hint: `Add at least ${needed}.`, href: "/beneficiaries", done: (counts?.beneficiaries ?? 0) >= needed },
+    { label: "Give out the shares", hint: `Assign a share to each person and invite them. ${recovery?.eligible_assignments ?? 0} of ${needed} needed have accepted.`, href: "/beneficiaries", done: !!recovery?.quorum_assigned },
+    { label: "Test your recovery shares", hint: `Enter ${needed} shares to check that they really open your vault.`, href: "/settings/security", done: !!recovery?.owner_reported_drill },
+    { label: "Check in", hint: "Your first check-in turns automatic release on.", href: "/heartbeat", done: heartbeatArmed === true },
+  ];
+  const nextStep = steps.find((step) => !step.done);
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-8 sm:py-10">
@@ -148,23 +165,19 @@ export default function Dashboard() {
         </div>
         <div className="dashboard-deadline-body">
           <div>
-            {heartbeatArmed === true ? <>
-              <p className="eyebrow">Next check-in</p>
-              <p className="mt-3 font-mono text-4xl font-medium tabular-nums tracking-tight sm:text-5xl" aria-live="off">
-                {formatCountdown(deadline, now)}
-              </p>
-              <p className="supporting mt-2">remaining</p>
-            </> : <>
+            {status === "triggered" ? (
+              <p className="supporting">Check-ins have ended.</p>
+            ) : heartbeatArmed === true ? <CheckinDeadline heartbeat={heartbeat} now={now} /> : <>
               <p className="eyebrow">Check-in plan</p>
               <p className="mt-3 text-xl font-medium">{heartbeatArmed === false ? "Not armed yet" : "Checking schedule…"}</p>
-              {heartbeatArmed === false && <p className="supporting mt-2 max-w-md">The vault can be active before automatic release starts. Complete recovery readiness, then check in to arm the schedule.</p>}
+              {heartbeatArmed === false && <p className="supporting mt-2 max-w-md">The vault can be active before automatic release starts. Finish the steps below, then check in to turn it on.</p>}
             </>}
           </div>
           <div className="flex flex-col items-start gap-3 sm:items-end">
             {heartbeatArmed === false && !recoveryReady ? (
-              <Link className="btn-primary min-w-40" href="/settings/security">Review recovery readiness</Link>
-            ) : (
-              <button type="button" className="btn-primary min-w-40" onClick={onCheckin} disabled={status === "triggered" || heartbeatArmed === null}>
+              nextStep && <Link className="btn-primary min-w-40" href={nextStep.href}>Next: {nextStep.label.toLowerCase()}</Link>
+            ) : status !== "triggered" && (
+              <button type="button" className="btn-primary min-w-40" onClick={onCheckin} disabled={heartbeatArmed === null}>
                 <CheckCircle2 className="h-4 w-4" />
                 Check in now
               </button>
@@ -215,38 +228,17 @@ export default function Dashboard() {
         </Link>
       </section>
 
-      {/* Protection checklist — human layer only */}
-      <section className="surface-lg mt-4">
-        <div className="flex items-center gap-2">
-          <VaultIcon className="h-4 w-4 text-accent" />
-          <h2 className="font-semibold">Your protection</h2>
-        </div>
-        <div className="mt-4">
-          <SecurityChecklist
-            items={[
-              { label: recovery === null ? "Vault status not checked" : recovery.initialized ? "Vault key created in this browser" : "Vault key not yet created", ok: !!recovery?.initialized },
-              {
-                label: recovery === null
-                  ? "Recovery status not checked"
-                  : "Recovery ready for release (owner-reported)",
-                ok: recoveryReady,
-              },
-              {
-                label: counts ? `${counts.beneficiaries} ${counts.beneficiaries === 1 ? "trusted person" : "trusted people"} assigned` : "Trusted people assigned",
-                ok: (counts?.beneficiaries ?? 0) > 0,
-              },
-              {
-                label: heartbeatArmed === null ? "Heartbeat status not checked" : "Heartbeat armed",
-                ok: heartbeatArmed === true,
-              },
-            ]}
-          />
-        </div>
-        <Link href="/settings/security" className="mt-4 inline-flex items-center gap-1 text-sm text-muted hover:text-text">
-          Recovery readiness
-          <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
-      </section>
+      {recovery && counts && status !== "triggered" && (
+        <section className="surface-lg mt-4" aria-labelledby="setup-path">
+          <h2 id="setup-path" className="font-semibold">{nextStep ? "Get your vault ready" : "Your vault is ready"}</h2>
+          <p className="supporting mt-1">
+            {nextStep
+              ? `${steps.filter((step) => step.done).length} of ${steps.length} steps done. Automatic release starts after the last one.`
+              : "Keep checking in. If you stop, your trusted people get access after the grace period."}
+          </p>
+          <div className="mt-4"><SetupPath steps={steps} /></div>
+        </section>
+      )}
     </main>
   );
 }

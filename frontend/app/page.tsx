@@ -203,6 +203,10 @@ export default function LoginPage() {
             New here?{" "}
             <Link className="underline" href="/register">Create an account</Link>.
           </p>
+          <p className="mt-4 text-sm leading-relaxed text-muted">
+            Did someone add you as a trusted person?{" "}
+            <Link className="underline" href="/access/login">Sign in here</Link>.
+          </p>
         </div>
       </section>
     </main>

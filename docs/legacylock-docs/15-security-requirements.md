@@ -60,7 +60,7 @@ Encrypted objects identify their cryptographic format.
 
 ### INV-15 — Destructive Operation Protection
 
-Wipe and manual trigger require authenticated owner authorization and explicit confirmation/re-authentication.
+Wipe and manual trigger require authenticated owner authorization and explicit confirmation/re-authentication. Manual trigger is also refused for 72 hours after a login-password reset.
 
 ### INV-16 — Development Endpoint Isolation
 

@@ -51,6 +51,9 @@ export const createMessage = (body: {
   coverage_tags?: string[];
 }) =>
   ownerFetch<{ id: number }>("/vault/messages", { method: "POST", body: JSON.stringify(body) });
+export const updateMessage = (id: number, body: Pick<Parameters<typeof createMessage>[0],
+  "material_revision" | "label" | "ciphertext" | "wrapped_mek" | "crypto_metadata" | "category">) =>
+  ownerFetch<{ id: number }>(`/vault/messages/${id}`, { method: "PUT", body: JSON.stringify(body) });
 export const deleteMessage = (id: number) =>
   ownerFetch<void>(`/vault/messages/${id}`, { method: "DELETE" });
 
@@ -130,6 +133,8 @@ export interface Beneficiary {
 export const listBeneficiaries = () => ownerFetch<Beneficiary[]>("/beneficiaries");
 export const addBeneficiary = (body: { name: string; email: string }) =>
   ownerFetch<{ id: number }>("/beneficiaries", { method: "POST", body: JSON.stringify(body) });
+export const updateBeneficiary = (id: number, body: { name: string; email: string }) =>
+  ownerFetch<{ message: string }>(`/beneficiaries/${id}`, { method: "PUT", body: JSON.stringify(body) });
 export const deleteBeneficiary = (id: number) =>
   ownerFetch<void>(`/beneficiaries/${id}`, { method: "DELETE" });
 export const inviteBeneficiary = (id: number) =>
@@ -148,11 +153,18 @@ export interface HeartbeatConfig {
   last_check_in: string | null;
   updated_at?: string;
   armed: boolean;
+  release_at?: string | null;
 }
 export const getHeartbeat = () => ownerFetch<HeartbeatConfig>("/heartbeat");
 export const putHeartbeat = (body: { interval_days: number; grace_days: number }) =>
   ownerFetch<{ message: string }>("/heartbeat", { method: "PUT", body: JSON.stringify(body) });
-export const checkin = () => ownerFetch<{ message: string; last_check_in?: string }>("/heartbeat/checkin", { method: "POST" });
+/** The shell and the open page both show check-in state, and either can check in. */
+export const CHECKED_IN_EVENT = "legacylock-checked-in";
+export const checkin = async () => {
+  const result = await ownerFetch<{ message: string; last_check_in?: string }>("/heartbeat/checkin", { method: "POST" });
+  window.dispatchEvent(new Event(CHECKED_IN_EVENT));
+  return result;
+};
 
 export function nextDeadline(cfg: HeartbeatConfig | null): string | null {
   if (!cfg?.last_check_in) return null;

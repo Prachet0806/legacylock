@@ -10,7 +10,7 @@ from models import HeartbeatConfig, User, Vault, VaultStatus
 from services.audit import record_audit
 from services.outbox import cancel_warnings, utc
 from services.recovery_readiness import require_release_ready
-from services.trigger_service import lock_status
+from services.trigger_service import lock_status, release_deadline
 
 router = APIRouter(
     prefix="/heartbeat",
@@ -61,6 +61,8 @@ class HeartbeatOut(BaseModel):
     last_check_in: str | None
     updated_at: str
     armed: bool = False
+    # When an overdue vault will release by itself; empty while none is coming.
+    release_at: str | None = None
 
 
 class RunCheckIn(BaseModel):
@@ -83,12 +85,23 @@ class RunCheckOut(BaseModel):
 def get_heartbeat(current_user: User = Depends(require_owner), db: Session = Depends(get_db)):
     vault = _get_vault(db, current_user)
     cfg = _get_or_create_heartbeat_config(db, vault.id)
+    vs = vault.status
+    release_at = None
+    if (
+        vs
+        and vs.armed
+        and vs.state == "grace"
+        and cfg.last_check_in
+        and not get_settings().release_hold
+    ):
+        release_at = release_deadline(db, vs, cfg, datetime.now(UTC)).isoformat()
     return HeartbeatOut(
         interval_days=cfg.interval_days,
         grace_days=cfg.grace_days,
         last_check_in=cfg.last_check_in.isoformat() if cfg.last_check_in else None,
         updated_at=cfg.updated_at.isoformat() if cfg.updated_at else "",
-        armed=bool(vault.status and vault.status.armed),
+        armed=bool(vs and vs.armed),
+        release_at=release_at,
     )
 
 

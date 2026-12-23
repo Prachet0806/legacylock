@@ -116,7 +116,7 @@ export interface ParsedShare {
 
 /** Parse + validate a share envelope (v2 or legacy). Throws with UX-grade errors. */
 export function parseShare(s: string): ParsedShare {
-  const t = s.trim();
+  const t = s.replace(/\s+/g, ""); // printed sheets show the code in groups
   if (t.startsWith(SHARE_PREFIX)) {
     const body = t.slice(SHARE_PREFIX.length);
     let raw: Uint8Array;

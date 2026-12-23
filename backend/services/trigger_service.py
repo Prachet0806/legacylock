@@ -7,7 +7,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from config import get_settings
-from models import Beneficiary, BusinessEvent, HeartbeatConfig, User, Vault, VaultStatus
+from models import (
+    AuditEvent,
+    Beneficiary,
+    BusinessEvent,
+    HeartbeatConfig,
+    User,
+    Vault,
+    VaultStatus,
+)
 from services.audit import record_audit
 from services.outbox import cancel_warnings, enqueue, event, utc
 from services.recovery_readiness import release_ready, require_release_ready
@@ -15,6 +23,10 @@ from services.recovery_readiness import release_ready, require_release_ready
 # shortcut: counts from when the warning is queued, not delivered; use provider delivery
 # events if an email outage longer than this must also postpone a release.
 WARNING_NOTICE = timedelta(days=1)
+
+# Someone who controls the owner's mailbox can reset the login password. This gives the owner
+# time to notice before that password can release the vault for good.
+RESET_RELEASE_WAIT = timedelta(hours=72)
 
 
 def lock_status(db, vault_id):
@@ -52,11 +64,30 @@ def lock_status(db, vault_id):
     return row
 
 
+def refuse_after_password_reset(db: Session, owner_id: int, now: datetime) -> None:
+    reset = (
+        db.query(AuditEvent.timestamp)
+        .filter_by(actor_type="owner", actor_id=owner_id, event_type="auth.password_reset")
+        .order_by(AuditEvent.id.desc())
+        .limit(1)
+        .scalar()
+    )
+    if reset and now < utc(reset) + RESET_RELEASE_WAIT:
+        until = utc(reset) + RESET_RELEASE_WAIT
+        raise HTTPException(
+            409,
+            "Your login password was reset recently. For your safety, you can release the vault "
+            f"yourself from {until:%d %B %Y, %H:%M} UTC.",
+        )
+
+
 def release_locked(db, vs, reason, now, actor_type="system", actor_id=0):
     if vs.state == "triggered":
         return vs, True
     if get_settings().release_hold:
         raise HTTPException(409, "Release is held for reconciliation")
+    if reason == "manual":
+        refuse_after_password_reset(db, actor_id, now)
     require_release_ready(db, vs.vault_id)
     vs.state, vs.triggered_at, vs.trigger_reason, vs.updated_at = "triggered", now, reason, now
     cancel_warnings(db, vs.vault_id)

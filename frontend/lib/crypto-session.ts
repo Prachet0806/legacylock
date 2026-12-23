@@ -23,6 +23,15 @@ let binding: string | null = null;
 let revision = 0;
 const HIDDEN_LOCK_MS = 5 * 60 * 1000;
 const IDLE_LOCK_MS = 15 * 60 * 1000;
+// Saving recovery shares means leaving this tab: to print, to open another app, to walk to a safe.
+const SHARES_LOCK_MS = 60 * 60 * 1000;
+let sharesOnScreen = false;
+const hiddenLimit = () => (sharesOnScreen ? SHARES_LOCK_MS : HIDDEN_LOCK_MS);
+const idleLimit = () => (sharesOnScreen ? SHARES_LOCK_MS : IDLE_LOCK_MS);
+/** Allow a longer absence while new shares are shown. Locking always restores the normal limits. */
+export function setSharesOnScreen(value: boolean): void {
+  sharesOnScreen = value;
+}
 let hiddenAt: number | null = null;
 let lastActivityAt: number | null = null;
 export const currentEpoch = () => epoch;
@@ -64,12 +73,13 @@ export function lockVault(): void {
   vmk = null;
   hiddenAt = null;
   lastActivityAt = null;
+  sharesOnScreen = false;
   notify();
 }
 
 export function enforceLockDeadline(now: number = Date.now()): void {
-  if (vmk && ((hiddenAt !== null && now - hiddenAt >= HIDDEN_LOCK_MS)
-      || (lastActivityAt !== null && now - lastActivityAt >= IDLE_LOCK_MS))) {
+  if (vmk && ((hiddenAt !== null && now - hiddenAt >= hiddenLimit())
+      || (lastActivityAt !== null && now - lastActivityAt >= idleLimit()))) {
     lockVault();
   }
 }
@@ -87,8 +97,8 @@ export function noteVaultVisibility(hidden: boolean): void {
 export function millisecondsUntilVaultLock(): number | null {
   enforceLockDeadline();
   if (!vmk || lastActivityAt === null) return null;
-  const deadlines = [lastActivityAt + IDLE_LOCK_MS];
-  if (hiddenAt !== null) deadlines.push(hiddenAt + HIDDEN_LOCK_MS);
+  const deadlines = [lastActivityAt + idleLimit()];
+  if (hiddenAt !== null) deadlines.push(hiddenAt + hiddenLimit());
   return Math.max(0, Math.min(...deadlines) - Date.now());
 }
 

@@ -14,6 +14,7 @@ from config import get_settings
 from models import AuthSession, BusinessEvent, DeliveryJob, EmailVerificationToken, User
 from services.audit import record_audit
 from services.auth import hash_token
+from services.trigger_service import RESET_RELEASE_WAIT
 
 
 def _ttl() -> timedelta:
@@ -221,6 +222,20 @@ def reset_password(db: Session, raw: str, password_hash: str) -> bool:
     db.query(AuthSession).filter_by(role="owner", principal_id=user.id).update(
         {"revoked": True}, synchronize_session=False
     )
+    # Manual release reads this audit row, so it must stay in this transaction.
     record_audit(db, None, "owner", int(user.id), "auth.password_reset", {})
+    hours = int(RESET_RELEASE_WAIT.total_seconds() // 3600)
+    _queue_link(
+        db,
+        user,
+        "password_reset_done",
+        "LegacyLock - Your login password was changed",
+        "Your LegacyLock login password was reset, and every device was signed out.\n\n"
+        f"To protect you, nobody can release your vault by hand for {hours} hours. Your check-in "
+        "schedule still runs as usual.\n\n"
+        "If this was not you, secure your email account first, then set a new password at "
+        f"{get_settings().frontend_origin()}/reset-password",
+        RESET_RELEASE_WAIT,
+    )
     db.commit()
     return True
