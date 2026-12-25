@@ -338,6 +338,7 @@ body:has(main.public-auth) { background: rgb(var(--bg)); }
   body:has(.print-sheet) > :not(.print-sheet) { display: none !important; }
   html:has(.print-sheet), body:has(.print-sheet) { background: #fff; }
   .print-sheet { display: block; padding: 12mm; background: #fff; color: #000; font-size: 12pt; line-height: 1.5; }
+  .print-sheet .print-text { margin-top: 6mm; white-space: pre-wrap; overflow-wrap: anywhere; }
   .print-sheet h1 { font-size: 20pt; font-weight: 600; }
   .print-sheet h2 { margin-top: 8mm; font-size: 14pt; font-weight: 600; }
   .print-sheet .print-name { margin: 6mm 0 2mm; font-size: 16pt; }

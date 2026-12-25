@@ -154,14 +154,14 @@ test("auto path: heartbeat 30/7 -> grace -> checkin cancels -> triggered -> reco
   await ben.getByRole("button", { name: "Accept invitation" }).click();
   await expect(ben.getByText(/accepted/i).first()).toBeVisible();
   await ben.goto("/recovery");
-  await expect(ben.getByText(/triggered/i).first()).toBeVisible({ timeout: 15000 });
+  await expect(ben.getByText(/is open to you/).first()).toBeVisible({ timeout: 15000 });
   await ben.getByRole("button", { name: "Continue" }).click();
   await ben.getByLabel("Share 1").fill(shares[0]);
   await ben.getByLabel("Share 2").fill(shares[1]);
-  await ben.getByRole("button", { name: "Reconstruct" }).click();
+  await ben.getByRole("button", { name: "Open the messages" }).click();
   const msgRow = ben.locator("li", { hasText: LABEL });
   await expect(msgRow).toBeVisible({ timeout: 15000 });
-  await msgRow.getByRole("button", { name: "Decrypt" }).click();
+  await msgRow.getByRole("button", { name: /^Read / }).click();
   await expect(ben.getByText(BODY)).toBeVisible({ timeout: 15000 });
 
   // --- Boundary assertion: forbidden material in NO request body ---

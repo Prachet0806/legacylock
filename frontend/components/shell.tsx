@@ -371,7 +371,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </Link>
         {isBeneficiary ? (
           <p className="rounded-xl bg-raised px-3 py-2 text-xs leading-relaxed text-muted">
-            Signed in as beneficiary — recovery only.
+            Signed in as a trusted person.
           </p>
         ) : (
           <>

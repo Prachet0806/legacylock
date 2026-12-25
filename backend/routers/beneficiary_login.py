@@ -95,10 +95,10 @@ def request_link(data: LoginRequest, db=Depends(get_db)):
             business,
             f"beneficiary:{ben.id}",
             ben.email,
-            "LegacyLock — Beneficiary sign-in",
-            f"Sign in using this single-use link (expires in 15 minutes):\n{link}\n"
-            "You will still need your separately stored recovery shares to "
-            "decrypt a released vault.",
+            "LegacyLock — Your sign-in link",
+            f"Sign in as a trusted person of {ben.vault.owner.email}:\n{link}\n\n"
+            "The link works once and expires in 15 minutes. To read messages after the vault is "
+            "released, you also need the recovery shares you were given.",
             beneficiary=ben,
             expires=expires,
         )

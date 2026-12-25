@@ -135,7 +135,7 @@ export function parseShare(s: string): ParsedShare {
     const y = raw.slice(20, 52);
     const want = (raw[52] << 24) | (raw[53] << 16) | (raw[54] << 8) | raw[55];
     const got = crc32(raw.slice(0, 52));
-    if ((want >>> 0) !== got) throw new Error("Share checksum mismatch — check for typos");
+    if ((want >>> 0) !== got) throw new Error("One of the shares has a typing mistake. Check it letter by letter.");
     if (k < 1 || n < 1 || k > n) throw new Error("Share policy invalid");
     if (idx < 1 || idx > n) throw new Error("Share index out of range");
     return {
@@ -241,7 +241,7 @@ export function reconstructVMK(
   const pts = parsed.map((p) => ({ x: p.index, y: p.y }));
   // Reject duplicate x.
   const xs = pts.map((p) => p.x);
-  if (new Set(xs).size !== xs.length) throw new Error("Duplicate shares");
+  if (new Set(xs).size !== xs.length) throw new Error("You entered the same share twice. Each one must be different.");
   const out = new Uint8Array(32);
   for (let i = 0; i < 32; i++) {
     let acc = 0;

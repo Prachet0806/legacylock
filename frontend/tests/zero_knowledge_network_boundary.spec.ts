@@ -140,15 +140,15 @@ test("golden path: encrypt -> trigger -> 2-share recovery -> decrypt", async ({
   await ben.goto("/recovery");
 
   // --- Beneficiary: gate -> shares -> decrypt, plaintext must match ---
-  await expect(ben.getByText(/triggered/i).first()).toBeVisible({ timeout: 15000 });
+  await expect(ben.getByText(/is open to you/).first()).toBeVisible({ timeout: 15000 });
   await ben.getByRole("button", { name: "Continue" }).click();
   await ben.getByLabel("Share 1").fill(shares[0]);
   await ben.getByLabel("Share 2").fill(shares[1]);
-  await ben.getByRole("button", { name: "Reconstruct" }).click();
+  await ben.getByRole("button", { name: "Open the messages" }).click();
   for (const m of MESSAGES) {
     const msgRow = ben.locator("li", { hasText: m.label });
     await expect(msgRow).toBeVisible({ timeout: 15000 });
-    await msgRow.getByRole("button", { name: "Decrypt" }).click();
+    await msgRow.getByRole("button", { name: /^Read / }).click();
     await expect(ben.getByText(m.body)).toBeVisible({ timeout: 15000 });
   }
 
@@ -172,7 +172,7 @@ test("golden path: encrypt -> trigger -> 2-share recovery -> decrypt", async ({
   const ownerLogin=await benCtx!.request.post(`${API}/auth/login`, {data:{email:OWNER_EMAIL,password:OWNER_PASSWORD}});
   expect(ownerLogin.ok()).toBe(true);
   await ben.reload();
-  await expect(ben.getByRole("heading",{name:"Beneficiary recovery",exact:true})).toBeVisible();
+  await expect(ben.getByRole("heading",{name:"Messages for you",exact:true})).toBeVisible();
   await ben.getByRole("button",{name:"Log out",exact:true}).first().click();
   await expect(ben).toHaveURL(/\/access\/login$/);
   expect((await benCtx!.request.get(`${API}/access/status`)).status()).toBe(401);

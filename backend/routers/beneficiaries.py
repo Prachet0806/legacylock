@@ -213,11 +213,16 @@ def invite_beneficiary(
         business,
         f"beneficiary:{beneficiary.id}",
         beneficiary.email,
-        "LegacyLock - Beneficiary invitation",
-        f"Accept your invitation (expires in 7 days):\n{invitation_link}\n"
-        f"Recipient ID: {beneficiary.id}. Keep this ID for future sign-in "
-        "if you have several vaults.\n"
-        "Store your recovery shares separately.",
+        f"LegacyLock - {current_user.email} added you as a trusted person",
+        f"{current_user.email} chose you as a trusted person in LegacyLock. LegacyLock keeps "
+        "their private messages, and opens them to the people they chose if they stop checking "
+        "in.\n\n"
+        f"Accept the invitation within 7 days:\n{invitation_link}\n\n"
+        f"Not sure this is real? Ask {current_user.email} directly. If you do not know them, "
+        "ignore this email.\n\n"
+        "They will also give you a recovery share, in person or in another private way. Keep it "
+        "somewhere safe. LegacyLock never sends shares and never asks for one by email.\n\n"
+        f"Your recipient ID is {beneficiary.id}. You only need it if several people add you.",
         beneficiary=beneficiary,
         expires=datetime.now(UTC) + timedelta(days=7),
     )

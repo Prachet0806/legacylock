@@ -92,6 +92,8 @@ def release_locked(db, vs, reason, now, actor_type="system", actor_id=0):
     vs.state, vs.triggered_at, vs.trigger_reason, vs.updated_at = "triggered", now, reason, now
     cancel_warnings(db, vs.vault_id)
     business = event(db, vs.vault_id, "released", vs.version)
+    vault = db.get(Vault, vs.vault_id)
+    owner_email = vault.owner.email
     for ben in (
         db.query(Beneficiary).filter_by(vault_id=vs.vault_id, invitation_status="accepted").all()
     ):
@@ -100,10 +102,15 @@ def release_locked(db, vs, reason, now, actor_type="system", actor_id=0):
             business,
             f"beneficiary:{ben.id}",
             ben.email,
-            "LegacyLock — Vault Access Released",
-            f"Vault access is now released. Sign in at "
-            f"{get_settings().frontend_origin()}/access/login and use the recovery shares "
-            "already distributed to you. LegacyLock does not send or store shares.",
+            f"LegacyLock — The vault of {owner_email} is open to you",
+            f"{owner_email} chose you to receive the messages in their LegacyLock vault, and it "
+            "has now been released. Either they released it themselves or they stopped checking "
+            "in. LegacyLock does not know why.\n\n"
+            f"1. Go to {get_settings().frontend_origin()}/access/login and ask for a sign-in "
+            "link with this email address.\n"
+            f"2. Have {vault.recovery_threshold} recovery shares ready. You may need to contact "
+            "the other trusted people for theirs.\n\n"
+            "LegacyLock does not store shares and never asks for one by email.",
             beneficiary=ben,
         )
     record_audit(
@@ -221,7 +228,11 @@ def stage_warning(db, vs, cfg, now):
             business,
             f"beneficiary:{ben.id}",
             ben.email,
-            "LegacyLock — Release deadline approaching",
-            text,
+            f"LegacyLock — {owner.email} missed a check-in",
+            f"{owner.email} has not checked in to LegacyLock. You do not need to do anything "
+            "here, but you may want to contact them and ask them to check in.\n\n"
+            f"If they do not check in before {end:%d %B %Y, %H:%M} UTC, their vault will be "
+            "released to their trusted people, and we will email you again. Keep your recovery "
+            "share safe until then.",
             beneficiary=ben,
         )

@@ -103,6 +103,7 @@ class AccessStatusOut(BaseModel):
     recovery_threshold: int = 2
     recovery_total: int = 3
     recovery_generation: str | None = None
+    owner_email: str
     beneficiary_id: int
     material_revision: int
     # No has_encrypted_share - backend doesn't store shares
@@ -245,9 +246,10 @@ def check_invitation_status(data: InvitationCredential, db: Session = Depends(ge
     else:
         is_expired = False
 
-    # Minimal: do not leak email unless link is valid; still avoid name enumeration
-    # by requiring full hash (256-bit) — return only status flags.
+    # Whoever holds the link got it from this owner, and must be able to tell who sent it.
+    # Nothing about the invited person or the vault is returned.
     return {
+        "owner_email": beneficiary.vault.owner.email,
         "invitation_status": beneficiary.invitation_status,
         "is_expired": is_expired,
     }
@@ -361,6 +363,7 @@ def get_access_status(
         recovery_threshold=int(getattr(vault, "recovery_threshold", None) or 2),
         recovery_total=int(getattr(vault, "recovery_total", None) or 3),
         recovery_generation=getattr(vault, "recovery_generation", None),
+        owner_email=vault.owner.email,
         beneficiary_id=current_beneficiary.id,
         material_revision=vault.material_revision,
     )

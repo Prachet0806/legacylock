@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 for(const [path,confirmation] of [["/access/login","Confirm sign-in"],["/access/invite","Accept invitation"],["/verify-email","Confirm email verification"],["/reset-password","Set new password"]]) {
   test(`${path} handles an incoming fragment while already open, without consuming it through GET`,async({page})=>{
     let consumes=0;
-    page.on("request",req=>{if(req.method()==="POST")consumes++;});
+    page.on("request",req=>{if(req.method()==="POST"&&!req.url().endsWith("/access/invitation/status"))consumes++;});
     await page.goto(path);
     await expect(page.locator("main")).toHaveAttribute("data-credential-ready","true");
     await page.goto(`${path}#token=synthetic-scanner-safe-capability-12345`);
@@ -44,7 +44,7 @@ test("production CSP uses fresh nonces, permits hydration and blocks an unapprov
 
 test("fragment invitation route renders", async ({ page }) => {
   await page.goto("/access/invite#token=deadbeef");
-  await expect(page.getByRole("heading", { name: "Beneficiary invitation" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "You have been invited" })).toBeVisible();
 });
 
 // Protected routes bounce logged-out visitors to / (login). Generous timeout:
@@ -56,7 +56,7 @@ for (const path of PROTECTED) {
   test(`${path} redirects logged-out visitors to /`, async ({ page }) => {
     await page.goto(path);
     await expect(page).toHaveURL(path === "/recovery" ? /\/access\/login$/ : /\/$/, { timeout: 15000 });
-    await expect(page.getByRole("heading", { name: path === "/recovery" ? "Beneficiary sign-in" : "Sign in to your vault" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: path === "/recovery" ? "Trusted person sign-in" : "Sign in to your vault" })).toBeVisible();
   });
 }
 
@@ -74,5 +74,5 @@ test("stale sessionStorage token does NOT admit /recovery", async ({ page }) => 
   });
   await page.goto("/recovery");
   await expect(page).toHaveURL(/\/access\/login$/, { timeout: 15000 });
-  await expect(page.getByRole("heading", { name: "Beneficiary sign-in" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Trusted person sign-in" })).toBeVisible();
 });

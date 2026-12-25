@@ -26,17 +26,15 @@ import {
   ivOf,
   listMessages,
   MESSAGE_CATEGORIES,
+  categoryLabel,
   updateMessage,
   type MessageMeta,
 } from "../../lib/client";
 import { useVault } from "../../lib/store/vault-context";
-import { CopyButton, EmptyState, LoadError, Modal, SecretInput, Spinner } from "../../components/ui";
+import { EmptyState, LoadError, Modal, SecretInput, Spinner } from "../../components/ui";
+import { MessageText } from "../../components/message-text";
 import { EncryptionNotice } from "../../components/security";
 import { useToast } from "../../components/toast";
-
-function categoryLabel(c: string): string {
-  return c.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase());
-}
 
 type OpenedMessage = { id: number; label: string; text: string; category: string };
 
@@ -67,9 +65,8 @@ function SecretViewer({ label, text, onClose, onEdit }: { label: string; text: s
         <Lock className="h-3.5 w-3.5" />
         decrypted locally ✓
       </p>
-      <pre className="whitespace-pre-wrap rounded-xl bg-raised p-4 text-sm leading-relaxed">{text}</pre>
+      <MessageText title={label} text={text} />
       <div className="mt-3 flex justify-end gap-2">
-        <CopyButton text={text} label="Copy" />
         {onEdit && (
           <button type="button" className="btn-ghost text-sm" onClick={onEdit}>
             <Pencil className="h-3.5 w-3.5" />

@@ -4,30 +4,31 @@
 // Reconstruction and decryption happen in this tab. The server never sees
 // shares (not even hashes): brute-force protection is strict rate limiting
 // plus the client-side failed-attempt lockout below.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowRight, CheckCircle2, FileText, Info, Lock, ShieldCheck, Ticket, Unlock, Vault as VaultIcon } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, FileText, Vault as VaultIcon } from "lucide-react";
 import { assertEpoch, bindVault, currentEpoch, decrypt, isUnlocked, lockVault, recover, subscribe } from "../../lib/crypto-session";
 import { parseShare } from "../../lib/shamir";
 import {
+  categoryLabel,
   getAccessStatus,
   getRecoveryMessage,
   ivOf,
   listRecoveryMessages,
   type RecoveryMessageMeta,
 } from "../../lib/client";
-import { CopyButton, EmptyState, Spinner, Stepper } from "../../components/ui";
-import { useToast } from "../../components/toast";
+import { EmptyState, Spinner, Stepper } from "../../components/ui";
+import { MessageText } from "../../components/message-text";
 
 const MAX_LOCAL_FAILURES = 5;
 const LOCAL_LOCKOUT_MS = 15 * 60 * 1000;
 
 export default function RecoveryPage() {
-  const { notify } = useToast();
   const [step, setStep] = useState(1);
-  const [gate, setGate] = useState<string>("checking…");
-  const [gateOk, setGateOk] = useState(false);
-  const [vaultName, setVaultName] = useState("");
+  const [vaultStatus, setVaultStatus] = useState("");
+  const [statusError, setStatusError] = useState("");
+  const [owner, setOwner] = useState("the owner");
+  const [shareIndex, setShareIndex] = useState<number | null>(null);
   const [threshold, setThreshold] = useState(2);
   const [total, setTotal] = useState(3);
   const [generation, setGeneration] = useState<string | null>(null);
@@ -38,6 +39,9 @@ export default function RecoveryPage() {
   const [hasMore, setHasMore] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [out, setOut] = useState<{ label: string; text: string } | null>(null);
+  const opened = useRef<HTMLHeadingElement>(null);
+  // The message opens below the list, which can be off screen on a phone.
+  useEffect(() => { if (out) opened.current?.focus(); }, [out]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [failures, setFailures] = useState(0);
@@ -52,9 +56,9 @@ export default function RecoveryPage() {
         if(cancelled)return;
         assertEpoch(before);
         bindVault(`beneficiary:${s.beneficiary_id}`, s.material_revision);
-        setVaultName(s.vault_name ?? "");
-        setGate(`${s.vault_name} — ${s.vault_status}`);
-        setGateOk(s.vault_status === "triggered");
+        setVaultStatus(s.vault_status);
+        if (s.owner_email) setOwner(s.owner_email);
+        setShareIndex(s.share_index);
         const k = s.recovery_threshold ?? 2;
         const n = s.recovery_total ?? 3;
         setThreshold(k);
@@ -62,7 +66,7 @@ export default function RecoveryPage() {
         setGeneration((s as { recovery_generation?: string | null }).recovery_generation ?? null);
         setShareInputs(Array.from({ length: k }, () => ""));
       } catch (e) {
-        setGate(e instanceof Error ? e.message : "status check failed");
+        if (!cancelled) setStatusError((e instanceof Error && e.message) || "Please try again.");
       }
     })();
     return () => {cancelled=true;lockVault();};
@@ -80,11 +84,11 @@ export default function RecoveryPage() {
       try {
         const gens = new Set(inputs.map((s) => parseShare(s).generation).filter(Boolean));
         if (gens.size > 1)
-          throw new Error("These shares belong to different recovery sets");
+          throw new Error("These shares are from different sets. Use shares that were given out at the same time.");
         if (generation && gens.size === 1 && !gens.has(generation))
-          throw new Error("These shares are not from the current recovery set");
+          throw new Error("These shares are from an old set. Ask the other trusted people for the newest ones.");
       } catch (e) {
-        if (e instanceof Error && /recovery set/.test(e.message)) throw e;
+        if (e instanceof Error && /from (different sets|an old set)/.test(e.message)) throw e;
         // Legacy shares carry no generation — fall through to reconstruct.
       }
       // Reconstruct locally only — shares never leave this tab in any form.
@@ -101,7 +105,7 @@ export default function RecoveryPage() {
       setHasMore(rows.length === 50);
       setStep(3);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Shares do not combine — check for typos.");
+      setErr(e instanceof Error ? e.message : "These shares do not fit together. Check them for typing mistakes.");
     } finally {
       setBusy(false);
     }
@@ -124,6 +128,7 @@ export default function RecoveryPage() {
   async function onDecrypt(id: number) {
     setErr("");
     setOut(null);
+    setSelectedId(id);
     if (Date.now() < lockedUntil) {
       setErr("Too many failed attempts — try again later.");
       return;
@@ -137,10 +142,8 @@ export default function RecoveryPage() {
         { v: m.crypto_version, algo: "AES-256-GCM", kdf: null, iv_b64: ivOf(m.crypto_metadata), wrapped_mek_b64: m.wrapped_mek, ciphertext_b64: m.ciphertext },
       );
       assertEpoch(before);
-      setSelectedId(id);
       setFailures(0);
       setOut({ label: m.label, text });
-      notify("success", "Decrypted locally.");
     } catch (e) {
       const n = failures + 1;
       setFailures(n);
@@ -151,75 +154,75 @@ export default function RecoveryPage() {
     }
   }
 
+  const released = vaultStatus === "triggered";
   return (
     <main className="mx-auto max-w-2xl px-4 py-10">
       <div className="flex flex-col items-center text-center">
         <VaultIcon className="h-7 w-7 text-accent" />
-        <p className="eyebrow mt-3">LegacyLock Recovery</p>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight">Beneficiary recovery</h1>
+        <h1 className="mt-3 text-2xl font-semibold tracking-tight">Messages for you</h1>
       </div>
-      <Link className="btn-ghost mt-4" href="/access/login">Request a new sign-in link</Link>
-      <div className="my-6 flex justify-center">
-        <Stepper steps={["Access", "Shares", "Decrypt"]} current={step} />
-      </div>
+      {released && (
+        <div className="my-6 flex justify-center">
+          <Stepper steps={["Start", "Shares", "Read"]} current={step} />
+        </div>
+      )}
 
       {step === 1 && (
-        <div className="surface-lg flex flex-col items-center gap-3 py-10 text-center">
-          {gateOk ? (
+        <div className="surface-lg mt-6 flex flex-col items-center gap-3 py-10 text-center" aria-live="polite">
+          {statusError ? <>
+            <h2 className="text-lg font-semibold">We could not check the vault</h2>
+            <p className="supporting">{statusError}</p>
+            <button type="button" className="btn-secondary mt-2" onClick={() => window.location.reload()}>Try again</button>
+            <Link className="btn-text underline" href="/access/login">Get a new sign-in link</Link>
+          </> : !vaultStatus ? (
+            <p className="flex items-center gap-2 text-sm text-muted"><Spinner />Checking the vault…</p>
+          ) : released ? <>
+            <h2 className="max-w-full break-words text-lg font-semibold">The vault of {owner} is open to you</h2>
+            <p className="max-w-sm text-base leading-7">
+              {threshold === 1
+                ? "You need one recovery share to read the messages."
+                : `You need ${threshold} of the ${total} recovery shares to read the messages. Different people hold them, so you may need to contact the others first.`}
+            </p>
+            <button type="button" className="btn-primary mt-2 min-w-44" onClick={() => setStep(2)}>
+              Continue
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </> : <>
             <span className="flex h-12 w-12 items-center justify-center rounded-full bg-success/15">
               <CheckCircle2 className="h-6 w-6 text-success" />
             </span>
-          ) : (
-            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-raised">
-              <Lock className="h-5 w-5 text-muted" />
-            </span>
-          )}
-          <h2 className="text-lg font-semibold">
-            {gateOk ? "The vault has been released." : "Checking vault access…"}
-          </h2>
-          <p className="text-sm text-muted">Gate: <strong className="text-text">{gate}</strong></p>
-          {gateOk ? (
-            <>
-              <p className="flex items-center gap-1.5 text-sm text-success">
-                <CheckCircle2 className="h-4 w-4" />
-                Access verified{vaultName ? ` · ${vaultName}` : ""}
-              </p>
-              <p className="max-w-xs text-sm leading-relaxed text-muted">
-                You need {threshold} of {total} recovery shares to reconstruct the vault key.
-              </p>
-              <button type="button" className="btn-primary mt-2 min-w-44" onClick={() => setStep(2)}>
-                Continue
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </>
-          ) : (
-            <p className="flex max-w-xs items-start gap-2 text-sm leading-relaxed text-warn">
-              <Info className="mt-0.5 h-4 w-4 shrink-0" />
-              Not yet released. If you are the owner testing, trigger the vault from Heartbeat.
+            <h2 className="text-lg font-semibold">You&apos;re all set</h2>
+            <p className="max-w-sm break-words text-base leading-7">
+              {vaultStatus === "grace"
+                ? `${owner} has missed a check-in. You may want to contact them. If they do not check in, their vault will be released and we will email you.`
+                : `${owner} added you as a trusted person. We will email you if their vault is released to you.`}
             </p>
-          )}
+            <p className="supporting max-w-sm">
+              {shareIndex ? `You hold recovery share ${shareIndex} of ${total}. ` : ""}Keep any recovery share you were given somewhere safe. There is nothing else to do now.
+            </p>
+          </>}
         </div>
       )}
 
       {step === 2 && (
         <div className="surface-lg flex flex-col gap-3">
-          <h2 className="flex items-center gap-2 font-semibold">
-            <Ticket className="h-4 w-4 text-accent" />
-            Recovery shares
-          </h2>
-          <p className="text-sm leading-relaxed text-muted">
-            Enter {threshold} of {total} shares. Your shares are processed locally.
-            They are never uploaded. Use shares from a single recovery set.
-            {threshold === 1 && " Note: this vault is 1-of-n — any single share alone recovers."}
+          <h2 className="font-semibold">Enter the recovery shares</h2>
+          <p className="supporting">
+            Enter {threshold} of {total} shares, each exactly as it was given out. Spaces do not matter. Shares stay in this
+            browser and are never sent to LegacyLock.
           </p>
           {shareInputs.map((val, i) => (
             <div key={i}>
               <label className="label" htmlFor={`share-${i}`}>Share {i + 1}</label>
               <textarea
                 id={`share-${i}`}
-                className="input font-mono text-xs"
+                className="input font-mono"
                 rows={3}
-                placeholder="Paste share…"
+                placeholder="Starts with LLS1-"
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 value={val}
                 onChange={(e) =>
                   setShareInputs((prev) => prev.map((v, j) => (j === i ? e.target.value : v)))
@@ -240,7 +243,7 @@ export default function RecoveryPage() {
               onClick={onSharesContinue}
             >
               {busy && <Spinner />}
-              Reconstruct
+              Open the messages
               <ArrowRight className="h-4 w-4" />
             </button>
           </div>
@@ -250,36 +253,30 @@ export default function RecoveryPage() {
       {step === 3 && (
         <div className="flex flex-col gap-4">
           <div className="surface-lg flex flex-col gap-3">
-            <h2 className="flex items-center gap-2 font-semibold">
-              <FileText className="h-4 w-4 text-accent" />
-              Vault recovered
-            </h2>
-            <p className="text-sm leading-relaxed text-muted">
-              Your recovery key was reconstructed locally in this browser.{" "}
-              {messages.length > 0 ? `${messages.length} ${messages.length === 1 ? "message" : "messages"} available.` : ""}
-            </p>
+            <h2 className="break-words font-semibold">From {owner}</h2>
             {messages.length === 0 ? (
               <EmptyState
                 icon={<FileText className="h-6 w-6" />}
-                title="No messages released"
-                hint="The vault has no messages to recover."
+                title="There are no messages"
+                hint="The shares are correct, but no messages were saved in this vault."
               />
             ) : (
               <ul className="overflow-hidden rounded-xl border border-border">
                 {messages.map((m) => (
                   <li key={m.id} className="row-item !bg-transparent">
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{m.label}</p>
-                      {m.category && <p className="text-xs text-faint">{m.category}</p>}
+                      <p className="break-words text-base font-medium">{m.label}</p>
+                      {m.category && <p className="text-xs text-muted">{categoryLabel(m.category)}</p>}
                     </div>
                     <button
                       type="button"
-                      className="btn-ghost !rounded-lg px-2.5 py-1.5 text-xs"
+                      className="btn-ghost shrink-0 text-sm"
+                      aria-label={`Read ${m.label}`}
                       disabled={busy}
                       onClick={() => onDecrypt(m.id)}
                     >
-                      {busy && selectedId === m.id ? <Spinner /> : <Unlock className="h-3.5 w-3.5" />}
-                      Decrypt
+                      {busy && selectedId === m.id ? <Spinner /> : <BookOpen className="h-4 w-4" />}
+                      Read
                     </button>
                   </li>
                 ))}
@@ -287,35 +284,26 @@ export default function RecoveryPage() {
             )}
             {hasMore && <button type="button" className="btn-ghost text-sm" disabled={busy} onClick={loadMore}>Load more messages</button>}
             {err && <p role="alert" className="text-sm text-danger">{err}</p>}
-            <div>
-              <button
-                type="button"
-                className="btn-ghost text-sm"
-                disabled={busy}
-                onClick={() => {
-                  lockVault();
-                  setUnlocked(false);
-                  setOut(null);
-                  setStep(2);
-                }}
-              >
-                <ArrowLeft className="h-4 w-4" />
-                Re-enter shares
-              </button>
-            </div>
           </div>
           {out && (
-            <div className="surface-lg !border-success/40">
-              <p className="mb-2 flex items-center gap-2 text-sm font-medium text-success">
-                <ShieldCheck className="h-4 w-4" />
-                {out.label} — decrypted locally
-              </p>
-              <pre className="whitespace-pre-wrap rounded-xl bg-raised p-4 text-sm leading-relaxed">{out.text}</pre>
-              <div className="mt-3 flex justify-end">
-                <CopyButton text={out.text} label="Copy text" />
-              </div>
-            </div>
+            <section className="surface-lg" aria-labelledby="opened-message">
+              <h2 id="opened-message" ref={opened} tabIndex={-1} className="mb-3 scroll-mt-20 break-words text-lg font-semibold outline-hidden">{out.label}</h2>
+              <MessageText title={out.label} text={out.text} />
+            </section>
           )}
+          <button
+            type="button"
+            className="btn-text self-start underline"
+            disabled={busy}
+            onClick={() => {
+              lockVault();
+              setUnlocked(false);
+              setOut(null);
+              setStep(2);
+            }}
+          >
+            Enter different shares
+          </button>
         </div>
       )}
     </main>

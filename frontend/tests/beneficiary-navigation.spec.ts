@@ -30,14 +30,14 @@ test("beneficiary access expires through its own refresh endpoint", async ({ pag
   });
 
   await page.goto("/recovery");
-  await expect(page.getByRole("heading", { name: "Beneficiary recovery" })).toBeVisible();
-  await expect(page.getByText("Access verified")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Messages for you" })).toBeVisible();
+  await expect(page.getByText(/is open to you/)).toBeVisible();
   expect(calls.get("/api/auth/me") ?? 0).toBe(0);
 
   valid = false;
   await page.reload();
   await expect(page).toHaveURL(/\/access\/login$/);
-  await expect(page.getByRole("heading", { name: "Beneficiary sign-in" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Trusted person sign-in" })).toBeVisible();
   expect(calls.get("/api/access/session")).toBe(1);
   expect(calls.get("/api/auth/refresh") ?? 0).toBe(0);
 });
@@ -71,7 +71,7 @@ test("an owner session cannot authorize the beneficiary recovery route", async (
   // Next's patched History API updates the App Router without a document reload.
   await page.evaluate(() => window.history.pushState(null, "", "/recovery"));
   await expect(page).toHaveURL(/\/access\/login$/);
-  await expect(page.getByRole("heading", { name: "Beneficiary sign-in" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Trusted person sign-in" })).toBeVisible();
   expect(calls.get("/api/access/session")).toBe(1);
   expect(calls.get("/api/auth/refresh") ?? 0).toBe(0);
 });

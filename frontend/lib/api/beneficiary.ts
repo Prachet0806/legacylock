@@ -1,5 +1,9 @@
 // Beneficiary-session API wrappers — cookie-only, never owner refresh.
-import { beneficiaryFetch, sessionChanged } from "./transport";
+import { beneficiaryFetch, publicFetch, sessionChanged } from "./transport";
+
+export interface InvitationInfo { owner_email?: string; invitation_status: string; is_expired: boolean }
+export const getInvitation = (token: string) =>
+  publicFetch<InvitationInfo>("/access/invitation/status", { method: "POST", body: JSON.stringify({ token }) });
 
 export const getAccessStatus = () =>
   beneficiaryFetch<{
@@ -7,6 +11,7 @@ export const getAccessStatus = () =>
   material_revision: number;
   vault_status: string;
     vault_name: string;
+    owner_email?: string;
     share_index: number | null;
     recovery_threshold: number;
     recovery_total: number;

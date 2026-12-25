@@ -67,6 +67,44 @@ def test_long_overdue_vault_is_warned_a_day_before_release(
     assert run(hours=25) == ["triggered"]
 
 
+def test_family_emails_and_invitation_say_whose_vault_it_is(
+    client: TestClient, release_ready: Headers
+) -> None:
+    arm(400)
+    owner = owner_email()
+
+    def newest(kind: str) -> dict[str, str]:
+        with SessionLocal() as db:
+            job = (
+                db.query(DeliveryJob)
+                .join(BusinessEvent, DeliveryJob.event_id == BusinessEvent.id)
+                .filter(BusinessEvent.kind == kind, DeliveryJob.beneficiary_id.isnot(None))
+                .order_by(DeliveryJob.due_at.desc())
+                .first()
+            )
+            return dict(unprotect(job))
+
+    added = client.post(
+        "/beneficiaries",
+        headers=release_ready,
+        json={"name": "Anaya", "email": "anaya@example.com"},
+    )
+    client.post(f"/beneficiaries/{added.json()['id']}/invite", headers=release_ready)
+    invitation = newest("invitation")
+    assert owner in invitation["subject"] and f"Ask {owner} directly" in invitation["body"]
+    token = re.search(r"/access/invite#token=(\S+)", invitation["body"])
+    assert token
+    looked_up = client.post("/access/invitation/status", json={"token": token[1]}).json()
+    assert looked_up == {"owner_email": owner, "invitation_status": "sent", "is_expired": False}
+
+    run()
+    warning = newest("grace_first")
+    assert owner in warning["subject"] and "do not need to do anything" in warning["body"]
+    assert run(hours=25) == ["triggered"]
+    released = newest("released")
+    assert owner in released["subject"] and "/access/login" in released["body"]
+
+
 def test_on_time_checks_keep_the_configured_deadline(
     client: TestClient, release_ready: Headers
 ) -> None:

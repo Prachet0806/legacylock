@@ -59,4 +59,8 @@ export const MESSAGE_CATEGORIES = [
   "business",
   "personal",
 ] as const;
+export function categoryLabel(category: string): string {
+  const words = category.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 export type MessageCategory = (typeof MESSAGE_CATEGORIES)[number];

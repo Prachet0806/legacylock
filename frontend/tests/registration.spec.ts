@@ -85,7 +85,7 @@ test("register -> verify -> login; wrong code rejected; pre-verify login blocked
   });
   expect(await statContrast()).toBeGreaterThanOrEqual(4.5);
   await page.getByLabel("Switch to light mode").click();
-  expect(await statContrast()).toBeGreaterThanOrEqual(4.5);
+  await expect.poll(statContrast).toBeGreaterThanOrEqual(4.5); // the colors fade over
 
   // First-time setup belongs to the authenticated dashboard. The owner's
   // Recovery navigation must stay in the owner journey.

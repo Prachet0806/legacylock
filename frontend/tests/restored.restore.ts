@@ -34,13 +34,13 @@ test("restored held deployment supports owner decryption and fresh beneficiary s
   const link=execFileSync(process.env.RESTORE_PYTHON,["-c",code,fixture.beneficiary_email],{cwd:path.resolve("../backend"),encoding:"utf8"}).trim();
   await ben.goto(link);
   await ben.getByRole("button",{name:/confirm.*sign-in/i}).click();
-  await ben.getByRole("link",{name:"Continue to recovery",exact:true}).click();
+  await ben.getByRole("link",{name:"Continue",exact:true}).click();
   await expect(ben).toHaveURL(/\/recovery$/);
   await ben.getByRole("button",{name:"Continue",exact:true}).click();
   await ben.getByLabel("Share 1").fill(fixture.shares[0]);
   await ben.getByLabel("Share 2").fill(fixture.shares[1]);
-  await ben.getByRole("button",{name:"Reconstruct",exact:true}).click();
-  await ben.locator("li",{hasText:fixture.labels[0]}).getByRole("button",{name:"Decrypt",exact:true}).click();
+  await ben.getByRole("button",{name:"Open the messages",exact:true}).click();
+  await ben.locator("li",{hasText:fixture.labels[0]}).getByRole("button",{name:/^Read /}).click();
   await expect(ben.getByText(fixture.bodies[0],{exact:true})).toBeVisible();
   expect(new URL(ben.url()).hash).toBe("");
   await context.close();

@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import { useState } from "react";
 import { Printer } from "lucide-react";
 import { parseShare } from "../lib/shamir";
+import { PrintPage } from "./print-page";
 
 /** Prints one recovery share on its own page. The name is only used on paper; it is never sent or saved. */
 export function PrintShare({ share }: { share: string }) {
@@ -11,14 +11,6 @@ export function PrintShare({ share }: { share: string }) {
   const [printing, setPrinting] = useState(false);
   const { index, threshold, total, generation } = parseShare(share);
   const others = threshold - 1;
-
-  useEffect(() => {
-    if (!printing) return;
-    const done = () => setPrinting(false);
-    window.addEventListener("afterprint", done, { once: true });
-    window.print();
-    return () => window.removeEventListener("afterprint", done);
-  }, [printing]);
 
   return (
     <div className="mt-4 border-t border-border pt-4">
@@ -31,8 +23,8 @@ export function PrintShare({ share }: { share: string }) {
         </button>
       </div>
       <p className="mt-1.5 text-xs leading-relaxed text-muted">The name appears only on the printed page. Use a printer you trust, and do not save the page to a shared folder.</p>
-      {printing && createPortal(
-        <article className="print-sheet">
+      {printing && (
+        <PrintPage setPrinting={setPrinting}>
           <h1>LegacyLock recovery share</h1>
           <p className="print-name">For: {name.trim() || "______________________________"}</p>
           <p>Share {index} of {total}. {threshold === 1 ? "This share works on its own." : `Any ${threshold} shares together open the vault.`}</p>
@@ -53,8 +45,7 @@ export function PrintShare({ share }: { share: string }) {
             <li>Type each share exactly as printed, including capital letters, dashes and the LLS1- at the start. Spaces do not matter.</li>
           </ol>
           <p className="print-set">Set {generation.slice(0, 8)}, printed {new Date().toLocaleDateString(undefined, { dateStyle: "long" })}. Only shares from the same set work together.</p>
-        </article>,
-        document.body,
+        </PrintPage>
       )}
     </div>
   );
