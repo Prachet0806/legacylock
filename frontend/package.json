@@ -36,7 +36,7 @@
     "@types/react-dom": "19.3.0",
     "autoprefixer": "^10.6.2",
     "eslint": "10.15.0",
-    "eslint-config-next": "16.4.6",
+    "eslint-config-next": "16.5.3",
     "postcss": "^8.5.28",
     "tailwindcss": "^4.3.5",
     "typescript": "npm:@typescript/typescript6@6.0.2",
