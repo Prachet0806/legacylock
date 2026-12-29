@@ -106,6 +106,19 @@ test("auto path: heartbeat 30/7 -> grace -> checkin cancels -> triggered -> reco
   const link = (await linkEl.textContent())?.trim() ?? "";
   expect(link).toContain("/access/invite#");
   await prepareReleaseEvidence(request, BEN_EMAIL, 2);
+
+  // --- Beneficiary: accept before the release (isolated storage, no owner session) ---
+  const benCtx = await context.browser()?.newContext();
+  if (!benCtx) {
+    if (process.env.CI) throw new Error("no browser for beneficiary context in CI");
+    test.skip(true, "no browser for beneficiary context");
+  }
+  const ben = await benCtx!.newPage();
+  tap(ben);
+  await ben.goto(link);
+  await ben.getByRole("button", { name: "Accept invitation" }).click();
+  await expect(ben.getByText(/accepted/i).first()).toBeVisible();
+
   await page.goto("/heartbeat");
   await page.getByRole("button", { name: "Check in now" }).click();
   await expect(page.getByText("ACTIVE").first()).toBeVisible({ timeout: 15000 });
@@ -142,17 +155,7 @@ test("auto path: heartbeat 30/7 -> grace -> checkin cancels -> triggered -> reco
   });
   expect(await again.json().then((b) => b.actions)).toEqual([]);
 
-  // --- Beneficiary: accept invite, gate shows triggered, recover ---
-  const benCtx = await context.browser()?.newContext();
-  if (!benCtx) {
-    if (process.env.CI) throw new Error("no browser for beneficiary context in CI");
-    test.skip(true, "no browser for beneficiary context");
-  }
-  const ben = await benCtx!.newPage();
-  tap(ben);
-  await ben.goto(link);
-  await ben.getByRole("button", { name: "Accept invitation" }).click();
-  await expect(ben.getByText(/accepted/i).first()).toBeVisible();
+  // --- Beneficiary: gate shows triggered, recover ---
   await ben.goto("/recovery");
   await expect(ben.getByText(/is open to you/).first()).toBeVisible({ timeout: 15000 });
   await ben.getByRole("button", { name: "Continue" }).click();

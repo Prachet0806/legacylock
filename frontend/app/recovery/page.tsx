@@ -263,24 +263,26 @@ export default function RecoveryPage() {
               />
             ) : (
               <ul className="overflow-hidden rounded-xl border border-border">
-                {messages.map((m) => (
-                  <li key={m.id} className="row-item !bg-transparent">
+                {messages.map((m) => {
+                  // Someone who first signs in after release sees no titles, so the date tells messages apart.
+                  const saved = new Date(m.created_at).toLocaleDateString(undefined, { dateStyle: "medium" });
+                  return <li key={m.id} className="row-item !bg-transparent">
                     <div className="min-w-0 flex-1">
                       <p className="break-words text-base font-medium">{m.label}</p>
-                      {m.category && <p className="text-xs text-muted">{categoryLabel(m.category)}</p>}
+                      <p className="text-xs text-muted">{m.category && `${categoryLabel(m.category)} · `}{saved}</p>
                     </div>
                     <button
                       type="button"
                       className="btn-ghost shrink-0 text-sm"
-                      aria-label={`Read ${m.label}`}
+                      aria-label={`Read ${m.label}, ${saved}`}
                       disabled={busy}
                       onClick={() => onDecrypt(m.id)}
                     >
                       {busy && selectedId === m.id ? <Spinner /> : <BookOpen className="h-4 w-4" />}
                       Read
                     </button>
-                  </li>
-                ))}
+                  </li>;
+                })}
               </ul>
             )}
             {hasMore && <button type="button" className="btn-ghost text-sm" disabled={busy} onClick={loadMore}>Load more messages</button>}

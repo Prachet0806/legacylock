@@ -118,15 +118,7 @@ test("golden path: encrypt -> trigger -> 2-share recovery -> decrypt", async ({
   expect(link).toContain("/access/invite#");
   await prepareReleaseEvidence(request, BEN_EMAIL, 2);
 
-  // --- Owner: manual trigger ---
-  await page.goto("/heartbeat");
-  await page.getByRole("button", { name: /trigger vault/i }).click();
-  await page.getByLabel("Login password").fill(OWNER_PASSWORD);
-  await page.getByRole("checkbox", { name: /releases access for my trusted people/i }).check();
-  await page.getByRole("button", { name: "Trigger now" }).click();
-  await expect(page.getByText(/triggered/i).first()).toBeVisible({ timeout: 15000 });
-
-  // --- Beneficiary: accept invite (isolated storage, no owner session) ---
+  // --- Beneficiary: accept before the release (isolated storage, no owner session) ---
   const benCtx = await context.browser()?.newContext();
   if (!benCtx) {
     if (process.env.CI) throw new Error("no browser for beneficiary context in CI");
@@ -137,6 +129,15 @@ test("golden path: encrypt -> trigger -> 2-share recovery -> decrypt", async ({
   await ben.goto(link);
   await ben.getByRole("button", { name: "Accept invitation" }).click();
   await expect(ben.getByText(/accepted/i).first()).toBeVisible();
+
+  // --- Owner: manual trigger ---
+  await page.goto("/heartbeat");
+  await page.getByRole("button", { name: /trigger vault/i }).click();
+  await page.getByLabel("Login password").fill(OWNER_PASSWORD);
+  await page.getByRole("checkbox", { name: /releases access for my trusted people/i }).check();
+  await page.getByRole("button", { name: "Trigger now" }).click();
+  await expect(page.getByText(/triggered/i).first()).toBeVisible({ timeout: 15000 });
+
   await ben.goto("/recovery");
 
   // --- Beneficiary: gate -> shares -> decrypt, plaintext must match ---

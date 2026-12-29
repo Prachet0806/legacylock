@@ -93,7 +93,7 @@ test("3-of-5: setup -> non-prefix subset recovery -> decrypt", async ({
   await page.getByRole("button", { name: "Trigger now" }).click();
   await expect(page.getByText(/triggered/i).first()).toBeVisible({ timeout: 15000 });
 
-  // --- Recover with shares 3,4,5 (indexes 3..5, NOT the first k) ---
+  // --- First sign-in only after release, then recover with shares 3,4,5 (NOT the first k) ---
   const benCtx = await context.browser()?.newContext();
   if (!benCtx) {
     if (process.env.CI) throw new Error("no browser for beneficiary context in CI");
@@ -111,9 +111,11 @@ test("3-of-5: setup -> non-prefix subset recovery -> decrypt", async ({
   await ben.getByLabel("Share 2").fill(shares[3]);
   await ben.getByLabel("Share 3").fill(shares[4]);
   await ben.getByRole("button", { name: "Open the messages" }).click();
-  const msgRow = ben.locator("li", { hasText: LABEL });
+  // Titles are stored unencrypted, so someone who first signs in after release does not see them.
+  const msgRow = ben.locator("li", { hasText: "Shared message" });
   await expect(msgRow).toBeVisible({ timeout: 15000 });
   await msgRow.getByRole("button", { name: /^Read / }).click();
   await expect(ben.getByText(BODY)).toBeVisible({ timeout: 15000 });
+  await expect(ben.getByText(LABEL)).toHaveCount(0);
   await benCtx!.close();
 });

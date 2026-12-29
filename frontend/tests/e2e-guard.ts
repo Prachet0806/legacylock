@@ -36,8 +36,8 @@ export async function freshOwner(request: APIRequestContext, password:string):Pr
 }
 
 // Establish the current release gate while leaving the journey's target
-// beneficiary pending. That recipient can then accept the original invite
-// after the vault is released, as the recovery specs intend.
+// beneficiary pending. The spec then accepts the original invite before the
+// release (the usual path) or after it (a late claim, which hides shared titles).
 export async function prepareReleaseEvidence(
   request: APIRequestContext,
   targetEmail: string,
