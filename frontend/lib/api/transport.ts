@@ -16,6 +16,17 @@ const API_URL = (process.env.NEXT_PUBLIC_API_URL?.trim() || "/api").replace(/\/$
 const flights = new Map<string, Promise<void>>();
 const ownerReadFlights = new Map<string, Promise<unknown>>();
 let ownerDataGeneration = 0;
+// Set only while the public demo runs (lib/demo.ts). It then answers every API call in this tab.
+type DemoBackend = (path: string, init: RequestInit) => Promise<Response>;
+let demoBackend: DemoBackend | null = null;
+export const DEMO_PASSPHRASE = "sample-vault-passphrase"; // public: it opens only the sample vault
+export const isDemo = () => demoBackend !== null;
+export function setDemoBackend(backend: DemoBackend | null): void { demoBackend = backend; }
+export function endDemo(): void {
+  if (!demoBackend) return;
+  demoBackend = null;
+  lockVault();
+}
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -27,23 +38,29 @@ let channel: BroadcastChannel | null = null;
 type SessionPrincipal = "owner" | "beneficiary";
 class SessionExpiredError extends Error {}
 
-function sessionExpired(principal: SessionPrincipal, broadcast = true): void {
+/** Other tabs may hold a real session, which the demo must never touch. */
+function broadcast(message: object): void {
+  if (!demoBackend) channel?.postMessage(message);
+}
+
+function sessionExpired(principal: SessionPrincipal, tellOtherTabs = true): void {
   lockVault();
   if (typeof window === "undefined") return;
   window.dispatchEvent(new CustomEvent("legacylock-session-expired", { detail: principal }));
-  if (broadcast) channel?.postMessage({ kind: "session-expired", principal });
+  if (tellOtherTabs) broadcast({ kind: "session-expired", principal });
 }
 
 export function sessionChanged(): void {
   lockVault();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event("legacylock-session-changed"));
-    channel?.postMessage({kind:"identity-changed"});
+    broadcast({kind:"identity-changed"});
   }
 }
 if (typeof window !== "undefined" && typeof BroadcastChannel !== "undefined") {
   channel = new BroadcastChannel("legacylock-session");
   channel.onmessage = (event) => {
+    if (demoBackend) return;
     if (event.data?.kind === "identity-changed") {
       lockVault();
       window.dispatchEvent(new Event("legacylock-session-changed"));
@@ -93,6 +110,7 @@ export function rateLimitMessage(seconds: number | null): string {
 }
 
 export async function rawFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  if (demoBackend) return demoBackend(path, init);
   return fetch(`${API_URL}${path}`, {
     ...init,
     credentials: "include",

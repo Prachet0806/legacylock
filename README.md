@@ -4,6 +4,8 @@
 
 **Live:** [legacylock.tech](https://legacylock.tech)
 
+**[Try the demo](https://legacylock.tech/demo)**: one click opens a sample vault, with no account needed. It uses the real screens and real encryption, but sample data that stays in your browser. Reloading the page ends the demo.
+
 A digital-legacy vault where **the server never holds a usable vault key**. Messages are encrypted in the browser; recovery requires separately held Shamir shares (2-of-3 by default). A beneficiary can fetch ciphertext only after owner-authorized or missed-heartbeat release, governed by a serialized state machine.
 
 ![Owner overview: the vault is active, with the next check-in date, message count and recovery shares](docs/images/legacylock-home.png)

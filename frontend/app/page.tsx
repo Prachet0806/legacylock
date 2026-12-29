@@ -193,6 +193,8 @@ export default function LoginPage() {
               {busy ? "Signing in…" : "Sign in"}
             </button>
           </form>
+          <Link className="btn-secondary mt-3 w-full" href="/demo">Try the demo</Link>
+          <p className="mt-2 text-center text-xs text-muted">Sample data. No account needed.</p>
           <div className="my-6 flex items-center gap-3 text-xs text-faint" aria-hidden="true">
             <span className="h-px flex-1 bg-border" />
             <ShieldCheck className="h-4 w-4" />

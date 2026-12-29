@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   HeartPulse,
   LayoutDashboard,
@@ -26,7 +26,7 @@ import { useVault } from "../lib/store/vault-context";
 import { useToast } from "./toast";
 import { Spinner, StatusChip } from "./ui";
 import { EmailReminder, VaultLockIndicator } from "./security";
-import { ApiError } from "../lib/api/transport";
+import { ApiError, DEMO_PASSPHRASE, endDemo, isDemo } from "../lib/api/transport";
 import { HomeLoading } from "./home-loading";
 
 const NAV_HOME = [
@@ -155,10 +155,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // used from outside any session.
   const isPublic =
     pathname === "/" ||
+    pathname === "/demo" ||
     pathname === "/register" ||
     pathname === "/verify-email" ||
     pathname === "/reset-password" ||
     pathname?.startsWith(PUBLIC_ACCESS_PREFIX);
+  // A layout effect runs before the public page's own effects, so its first request is a real one.
+  useLayoutEffect(() => {
+    if (isPublic && pathname !== "/demo") endDemo();
+  }, [isPublic, pathname]);
   const isRecoveryRoute = pathname === "/recovery" || pathname?.startsWith("/recovery/");
   // Explicit principal detection — no guessing from storage:
   // - owner session (GET /auth/me) admits every app route,
@@ -399,6 +404,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div className="app-main min-w-0 flex-1 pb-20 lg:pb-0">
+        {isDemo() && (
+          <div role="note" aria-label="Demo" className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-raised px-4 py-2 text-sm lg:px-5">
+            <p><strong>Demo.</strong> Sample data only. Nothing you do here is sent or saved.</p>
+            <p>Vault passphrase: <code className="font-mono">{DEMO_PASSPHRASE}</code></p>
+            <Link className="ml-auto underline" href="/">Leave demo</Link>
+          </div>
+        )}
         {/* Topbar */}
         <header className="app-topbar sticky top-0 z-40 flex h-16 items-center gap-3 border-b border-border bg-bg px-4 lg:px-5">
           <Link href={isBeneficiary ? "/recovery" : "/home"} className="flex items-center gap-2 text-base font-semibold tracking-tight lg:hidden">
