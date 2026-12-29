@@ -6,6 +6,8 @@
 
 A digital-legacy vault where **the server never holds a usable vault key**. Messages are encrypted in the browser; recovery requires separately held Shamir shares (2-of-3 by default). A beneficiary can fetch ciphertext only after owner-authorized or missed-heartbeat release, governed by a serialized state machine.
 
+![Owner overview: the vault is active, with the next check-in date, message count and recovery shares](docs/images/legacylock-home.png)
+
 ```mermaid
 stateDiagram-v2
   [*] --> ACTIVE
@@ -15,6 +17,14 @@ stateDiagram-v2
   ACTIVE --> TRIGGERED: owner-authorized release
   TRIGGERED --> [*]: terminal production release
 ```
+
+**Screenshots** (sample data)
+
+| | |
+| --- | --- |
+| ![Sign-in page for vault owners](docs/images/legacylock-sign-in.png) Sign in | ![Encrypted messages grouped by category](docs/images/legacylock-messages.png) Encrypted messages |
+| ![Trusted people with their recovery shares and invitation status](docs/images/legacylock-trusted-people.png) Trusted people | ![Check-in deadline and the active, grace and release stages](docs/images/legacylock-check-in.png) Check-in plan |
+| ![Recovery readiness checklist and recovery drill](docs/images/legacylock-readiness.png) Recovery readiness | |
 
 **What's different**
 
