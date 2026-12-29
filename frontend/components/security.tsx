@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AlertTriangle, Info, Lock, LockOpen, ShieldCheck } from "lucide-react";
 import { clsx } from "clsx";
+import { CHECKED_IN_EVENT, listBeneficiaries, type Beneficiary } from "../lib/api/owner";
 
 export function VaultLockIndicator({ unlocked, recoveryReady = null, heartbeatActive = null, onLock }: {
   unlocked: boolean;
@@ -161,4 +162,27 @@ export function SecurityChecklist({ items }: { items: { label: string; ok: boole
       ))}
     </ul>
   );
+}
+
+/** After each check-in, ask the owner whether people with private letters can still be reached. */
+export function EmailReminder() {
+  const [people, setPeople] = useState<Beneficiary[]>([]);
+  useEffect(() => {
+    let active = true;
+    const ask = () => listBeneficiaries()
+      .then(rows => { if (active) setPeople(rows.filter(b => (b.private_message_count ?? 0) > 0)); })
+      .catch(() => { /* asked again at the next check-in */ });
+    window.addEventListener(CHECKED_IN_EVENT, ask);
+    return () => { active = false; window.removeEventListener(CHECKED_IN_EVENT, ask); };
+  }, []);
+  if (people.length === 0) return null;
+  return <div className="mx-auto mt-4 max-w-3xl px-4"><section className="surface-lg" role="status" aria-label="Check email addresses">
+    <h2 className="font-semibold">Do these email addresses still work?</h2>
+    <p className="supporting mt-1">After release, each person can read their private letters only if they can open email at this address.</p>
+    <ul className="mt-3 space-y-1 text-sm">{people.map(b => <li key={b.id} className="break-words">{b.name}: {b.email}</li>)}</ul>
+    <div className="mt-4 flex flex-wrap gap-2">
+      <button type="button" className="btn-primary" onClick={() => setPeople([])}>Yes, they all work</button>
+      <Link className="btn-ghost" href="/beneficiaries" onClick={() => setPeople([])}>Change an address</Link>
+    </div>
+  </section></div>;
 }

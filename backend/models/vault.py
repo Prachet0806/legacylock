@@ -26,6 +26,11 @@ class Vault(Base):
     # vault", never "whichever .first() happens to return".
     is_primary = Column(Boolean, nullable=False, default=True)
     wrapped_vmk = Column(Text, nullable=True)
+    wrapped_owner_key = Column(Text, nullable=True)
+    owner_key_crypto_version = Column(Integer, nullable=True)
+    owner_key_kdf_algorithm = Column(String(50), nullable=True)
+    owner_key_kdf_salt = Column(Text, nullable=True)
+    owner_key_kdf_parameters = Column(Text, nullable=True)
     material_revision = Column(Integer, nullable=False, default=0, server_default="0")
     # Per-vault Shamir recovery policy (k-of-n). Legacy rows default to 2-of-3.
     recovery_threshold = Column(Integer, nullable=False, default=2, server_default="2")
@@ -78,5 +83,15 @@ class Vault(Base):
         CheckConstraint(
             "recovery_status IN ('READY','DRAFT','LEGACY','UNINITIALIZED')",
             name="ck_vault_recovery_status",
+        ),
+        CheckConstraint(
+            "(wrapped_owner_key IS NULL AND owner_key_crypto_version IS NULL "
+            "AND owner_key_kdf_algorithm IS NULL AND owner_key_kdf_salt IS NULL "
+            "AND owner_key_kdf_parameters IS NULL) OR "
+            "(wrapped_owner_key IS NOT NULL AND owner_key_crypto_version IS NOT NULL "
+            "AND owner_key_crypto_version = 2 AND owner_key_kdf_algorithm IS NOT NULL "
+            "AND owner_key_kdf_algorithm = 'PBKDF2-SHA256' "
+            "AND owner_key_kdf_salt IS NOT NULL AND owner_key_kdf_parameters IS NOT NULL)",
+            name="ck_vault_owner_key_bundle",
         ),
     )

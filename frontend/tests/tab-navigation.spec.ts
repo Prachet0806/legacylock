@@ -39,7 +39,7 @@ test("owner tab changes keep the shell visible without another auth probe", asyn
 
   try {
     await page.goto("/home");
-    await expect(page.getByRole("heading", { name: "Your vault" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Your vault", exact: true })).toBeVisible();
     await expect.poll(() => calls.get("/api/vault/readiness") ?? 0).toBeGreaterThan(0);
     const meBefore = calls.get("/api/auth/me") ?? 0;
     const materialBefore = calls.get("/api/vault/crypto-material") ?? 0;

@@ -16,8 +16,10 @@ import {
   type WrappedVmkMaterial,
 } from "./crypto";
 import { newRecoveryGeneration, reconstructVMK, splitVMK } from "./shamir";
+import { type OwnerMaterial, unwrapOwnerKey, wrapOwnerKey } from "./private-crypto";
 
 let vmk: Uint8Array | null = null;
+let ownerKey: Uint8Array | null = null;
 let epoch = 0;
 let binding: string | null = null;
 let revision = 0;
@@ -70,7 +72,9 @@ export function subscribe(fn: () => void): () => void {
 export function lockVault(): void {
   epoch++;
   if (vmk) zeroMemory(vmk);
+  if (ownerKey) zeroMemory(ownerKey);
   vmk = null;
+  ownerKey = null;
   hiddenAt = null;
   lastActivityAt = null;
   sharesOnScreen = false;
@@ -110,6 +114,8 @@ function requireKey(): Uint8Array {
 
 function adopt(raw: Uint8Array): void {
   if (vmk) zeroMemory(vmk);
+  if (ownerKey) zeroMemory(ownerKey);
+  ownerKey = null;
   vmk = new Uint8Array(raw);
   zeroMemory(raw);
   lastActivityAt = Date.now();
@@ -136,11 +142,47 @@ export async function setupVault(
 export async function unlockVault(
   passphrase: string,
   material: WrappedVmkMaterial,
+  ownerMaterial?: { vaultId: number; material: OwnerMaterial },
 ): Promise<void> {
   const before = epoch;
   const raw = await unlockVMK(passphrase, material);
-  if (before !== epoch) { zeroMemory(raw); throw new Error("Session changed; unlock again"); }
+  let privateRaw: Uint8Array | null = null;
+  try {
+    if (ownerMaterial) privateRaw = await unwrapOwnerKey(passphrase, ownerMaterial.vaultId, ownerMaterial.material);
+  } catch (e) { zeroMemory(raw); throw e; }
+  if (before !== epoch) { zeroMemory(raw); zeroMemory(privateRaw); throw new Error("Session changed; unlock again"); }
   adopt(raw);
+  if (ownerKey) zeroMemory(ownerKey);
+  ownerKey = privateRaw;
+}
+
+export function hasOwnerKey(): boolean { enforceLockDeadline(); return ownerKey !== null; }
+export async function withOwnerKey<T>(fn: (raw: Uint8Array) => Promise<T>): Promise<T> {
+  enforceLockDeadline();
+  if (!ownerKey) throw new Error("Unlock the owner key with your vault passphrase");
+  // Locking zeroes ownerKey in place; without a copy, work in progress would encrypt with zeros.
+  const copy = new Uint8Array(ownerKey);
+  try { return await fn(copy); }
+  finally { zeroMemory(copy); }
+}
+export async function unlockOwnerKey(passphrase: string, vaultId: number, material: OwnerMaterial): Promise<void> {
+  const before = epoch;
+  requireKey();
+  const raw = await unwrapOwnerKey(passphrase, vaultId, material);
+  if (before !== epoch) { zeroMemory(raw); throw new Error("Session changed; unlock again"); }
+  if (ownerKey) zeroMemory(ownerKey);
+  ownerKey = raw;
+}
+
+export async function createOwnerKey(passphrase: string, vaultId: number, vaultMaterial: WrappedVmkMaterial): Promise<{ key: Uint8Array; material: OwnerMaterial }> {
+  const expected = requireKey();
+  const checked = await unlockVMK(passphrase, vaultMaterial);
+  try {
+    if (checked.length !== expected.length || !checked.every((value, index) => value === expected[index])) throw new Error("Vault passphrase did not match");
+  } finally { zeroMemory(checked); }
+  const key = crypto.getRandomValues(new Uint8Array(32));
+  try { return { key, material: await wrapOwnerKey(key, passphrase, vaultId) }; }
+  catch (e) { zeroMemory(key); throw e; }
 }
 
 export async function encrypt(plaintext: string): Promise<EncryptedMessagePayload> {
@@ -159,13 +201,14 @@ export async function decrypt(payload: EncryptedMessagePayload): Promise<string>
 }
 
 /** Re-wrap the SAME VMK under a new passphrase (no re-encrypt, shares stay valid). */
-export async function rewrap(newPassphrase: string): Promise<WrappedVmkMaterial> {
+export async function rewrap(newPassphrase: string, vaultId?: number): Promise<WrappedVmkMaterial & { owner?: OwnerMaterial }> {
   const before = epoch;
   const result = await rewrapVMK(requireKey(), newPassphrase);
   const checked = await unlockVMK(newPassphrase, result);
   try {
     assertEpoch(before);
     if (!checked.every((value, index) => value === requireKey()[index])) throw new Error("Wrapping verification failed");
+    if (vaultId !== undefined && ownerKey) return { ...result, owner: await withOwnerKey(raw => wrapOwnerKey(raw, newPassphrase, vaultId)) };
     return result;
   } finally { zeroMemory(checked); }
 }
@@ -177,9 +220,13 @@ export function reshare(threshold: number, total: number): {shares:string[]; gen
   return {generation, shares:splitVMK(requireKey(), threshold, total, generation)};
 }
 
-export async function verifyRecovery(shares:string[], threshold:number, generation:string, sample:EncryptedMessagePayload):Promise<void> {
+export async function verifyRecovery(shares:string[], threshold:number, generation:string):Promise<void> {
   const before = epoch;
   const raw = reconstructVMK(shares, threshold, generation);
-  try { await decryptMessage(sample, raw); assertEpoch(before); }
+  try {
+    const current = requireKey();
+    if (raw.length !== current.length || !raw.every((byte, index) => byte === current[index])) throw new Error("Recovery shares do not match this vault");
+    assertEpoch(before);
+  }
   finally { zeroMemory(raw); }
 }

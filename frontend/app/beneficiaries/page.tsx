@@ -9,6 +9,7 @@ import {
   assignShare,
   deleteBeneficiary,
   getRecoveryPolicy,
+  getVaultStatus,
   inviteBeneficiary,
   listBeneficiaries,
   updateBeneficiary,
@@ -20,7 +21,7 @@ import { useToast } from "../../components/toast";
 import { getReadiness } from "../../lib/api/owner";
 
 function statusTone(s: string): "success" | "warn" | "neutral" {
-  return s === "accepted" ? "success" : s === "sent" ? "warn" : "neutral";
+  return s === "accepted" || s === "late_claimed" ? "success" : s === "sent" ? "warn" : "neutral";
 }
 
 function lifecycle(b: Beneficiary): { label: string; done: boolean }[] {
@@ -29,6 +30,8 @@ function lifecycle(b: Beneficiary): { label: string; done: boolean }[] {
     { label: "Current share assigned", done: b.assignment_current },
     { label: "Invitation sent", done: b.invitation_status === "sent" || b.invitation_status === "accepted" },
     { label: "Accepted", done: b.invitation_status === "accepted" },
+    { label: "Private code created", done: (b.private_code_revision ?? 0) > 0 },
+    { label: "Code test reported", done: (b.private_code_revision ?? 0) > 0 && b.private_code_tested_revision === b.private_code_revision },
     { label: "Enrolled and assigned", done: b.invitation_status === "accepted" && b.assignment_current },
   ];
 }
@@ -74,7 +77,7 @@ function ShareAssign({
   );
 }
 
-function EditPerson({ b, onClose, onSaved }: { b: Beneficiary; onClose: () => void; onSaved: () => Promise<void> }) {
+function EditPerson({ b, released, onClose, onSaved }: { b: Beneficiary; released: boolean; onClose: () => void; onSaved: () => Promise<void> }) {
   const { notify } = useToast();
   const [name, setName] = useState(b.name);
   const [email, setEmail] = useState(b.email);
@@ -111,8 +114,10 @@ function EditPerson({ b, onClose, onSaved }: { b: Beneficiary; onClose: () => vo
           <p role="status" className="text-sm leading-relaxed text-warn">
             Changing the email cancels this person&apos;s invitation and access. Send them a new invitation afterwards.
             {b.share_index !== null && " You also need to run the recovery drill again. Until both are done, your vault may not be able to release."}
+            {released && " This also cancels a release email that has not started sending. An email already in flight cannot be recalled. You must send a fresh invitation to this release-roster person at the new address."}
           </p>
         )}
+        {name.trim() !== b.name && (b.private_code_revision ?? 0) > 0 && <p className="text-sm text-warn">Their private code is bound to the old name. The private-letter page will pause new saves until you verify the name.</p>}
         {err && <p role="alert" className="text-sm text-danger">{err}</p>}
         <div className="mt-1 flex justify-end gap-2">
           <button type="button" className="btn-ghost text-sm" onClick={onClose}>Cancel</button>
@@ -123,9 +128,10 @@ function EditPerson({ b, onClose, onSaved }: { b: Beneficiary; onClose: () => vo
   );
 }
 
-function PersonCard({ b, total, onInvite, onEdit, onRemove, onAssigned }: {
+function PersonCard({ b, total, released, onInvite, onEdit, onRemove, onAssigned }: {
   b: Beneficiary;
   total: number;
+  released: boolean;
   onInvite: () => void;
   onEdit: () => void;
   onRemove: () => void;
@@ -150,12 +156,16 @@ function PersonCard({ b, total, onInvite, onEdit, onRemove, onAssigned }: {
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
         {b.assignment_current ? (
           <span className="chip !border-success/30 !text-success">Recovery share {b.share_index} · Assigned ✓</span>
-        ) : (
+        ) : !released ? (
           <ShareAssign b={b} total={total} onAssigned={onAssigned} />
+        ) : (
+          <span className="text-faint">No current recovery share</span>
         )}
         <span className="text-faint">
-          {b.invitation_status === "accepted" ? "Invitation accepted" : b.invitation_status === "sent" ? "Invitation sent" : "Not yet invited"}
+          {b.invitation_status === "accepted" ? "Invitation accepted" : b.invitation_status === "late_claimed" ? "Signed in after release" : b.invitation_status === "sent" ? "Invitation sent" : "Not yet invited"}
         </span>
+        {(b.private_code_revision ?? 0) > 0 && <span className="chip">Private code {b.private_code_tested_revision === b.private_code_revision ? "test reported ✓" : "not tested"}</span>}
+        {(b.private_message_count ?? 0) > 0 && <span className="chip">{b.private_message_count} private {b.private_message_count === 1 ? "letter" : "letters"}</span>}
         <button
           type="button"
           className="btn-text ml-auto pl-3 font-medium"
@@ -181,12 +191,13 @@ function PersonCard({ b, total, onInvite, onEdit, onRemove, onAssigned }: {
 
       {expanded && (
         <div className="mt-3 flex flex-wrap gap-2 border-t border-border pt-3">
-          {b.invitation_status !== "accepted" && (
+          {b.invitation_status !== "accepted" && b.invitation_status !== "late_claimed" && (
             <button type="button" className="btn-ghost !rounded-lg px-2.5 py-1.5 text-xs" onClick={onInvite}>
               <Send className="h-3.5 w-3.5" />
               {b.invitation_status === "pending" ? "Invite" : "Invite again"}
             </button>
           )}
+          <Link className="btn-ghost !rounded-lg px-2.5 py-1.5 text-xs" href="/vault/private">Private code and letters</Link>
           <button type="button" className="btn-ghost !rounded-lg px-2.5 py-1.5 text-xs" aria-label={`Edit ${b.name}`} onClick={onEdit}>
             <Pencil className="h-3.5 w-3.5" />
             Edit
@@ -222,12 +233,14 @@ export default function BeneficiariesPage() {
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [vaultInitialized, setVaultInitialized] = useState<boolean | null>(null);
+  const [released, setReleased] = useState(false);
 
   async function refresh() {
     try {
-      const [list, policy, readiness] = await Promise.all([
-        listBeneficiaries(), getRecoveryPolicy().catch(() => null), getReadiness().catch(() => null),
+      const [list, policy, readiness, status] = await Promise.all([
+        listBeneficiaries(), getRecoveryPolicy().catch(() => null), getReadiness().catch(() => null), getVaultStatus().catch(() => null),
       ]);
+      setReleased(status?.status === "triggered");
       setRows(list);
       setVaultInitialized(readiness?.initialized ?? null);
       if (policy) {
@@ -296,7 +309,7 @@ export default function BeneficiariesPage() {
           <h1 className="page-title mt-1">People</h1>
           <p className="supporting mt-2">People you trust to receive your legacy.</p>
         </div>
-        <button type="button" className="btn-primary text-sm" onClick={() => setShowAdd((v) => !v)}>
+        <button type="button" className="btn-primary text-sm" disabled={released} onClick={() => setShowAdd((v) => !v)}>
           <UserPlus className="h-4 w-4" />
           Add person
         </button>
@@ -309,6 +322,8 @@ export default function BeneficiariesPage() {
           <Link className="btn-secondary mt-4" href="/home">Go to dashboard</Link>
         </div> : <>
           <RecoveryReadiness assigned={assigned} threshold={threshold} total={total} />
+          {!released && assigned < threshold && rows.some(b => (b.private_message_count ?? 0) > 0) &&
+            <p className="mt-3 text-center text-sm text-warn" role="status">Saved, but private letters cannot be delivered yet. {assigned} of {threshold} share holders have accepted.</p>}
           <p className="mt-2 text-center text-xs text-faint">
             Assignment metadata · {threshold} of {total} {total === 1 ? "person" : "people"} required
           </p>
@@ -359,6 +374,7 @@ export default function BeneficiariesPage() {
                 key={b.id}
                 b={b}
                 total={total}
+                released={released}
                 onInvite={() => onInvite(b)}
                 onEdit={() => setEditing(b)}
                 onRemove={() => setConfirmRemove(b)}
@@ -380,7 +396,7 @@ export default function BeneficiariesPage() {
         </div>
       )}
 
-      {editing && <EditPerson b={editing} onClose={() => setEditing(null)} onSaved={refresh} />}
+      {editing && <EditPerson b={editing} released={released} onClose={() => setEditing(null)} onSaved={refresh} />}
 
       {confirmRemove && (
         <Modal title="Remove trusted person" onClose={() => setConfirmRemove(null)}>
@@ -389,11 +405,13 @@ export default function BeneficiariesPage() {
             invitation is revoked. Note: a share already handed out cannot be unshared —
             removing an assignment or resharing the same key cannot revoke an old quorum.
           </p>
+          {(confirmRemove.private_message_count ?? 0) > 0 && <p className="mt-3 text-sm text-warn">Delete this person&apos;s private letters first.</p>}
+          {released && <p className="mt-3 text-sm text-warn">Removing this person cancels their pending release email and access. An email already in flight cannot be recalled.</p>}
           <div className="mt-4 flex justify-end gap-2">
             <button type="button" className="btn-ghost text-sm" onClick={() => setConfirmRemove(null)}>
               Cancel
             </button>
-            <button type="button" className="btn-danger text-sm" onClick={onRemove}>
+            <button type="button" className="btn-danger text-sm" disabled={(confirmRemove.private_message_count ?? 0) > 0} onClick={onRemove}>
               Remove
             </button>
           </div>

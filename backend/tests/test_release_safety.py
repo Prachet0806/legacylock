@@ -403,6 +403,134 @@ def test_password_reset_pauses_permanent_actions_for_72_hours(
     client.cookies.clear()
 
 
+def test_password_reset_pauses_replacing_keys_messages_shares_and_people(
+    client: TestClient, release_ready: Headers
+) -> None:
+    from models import AuditEvent, Beneficiary, RecoveryCeremony, Vault, VaultMessage
+    from tests.test_private_messages import (
+        encoded,
+        setup_code,
+        setup_letter,
+        setup_owner_key,
+        setup_recipient,
+    )
+
+    revision = setup_owner_key(client, release_ready)
+    recipient_id = setup_recipient(client, release_ready)
+    setup_code(client, release_ready, recipient_id, revision)
+    letter_id = setup_letter(client, release_ready, recipient_id, revision)
+    envelope = {
+        "ciphertext": encoded(30),
+        "wrapped_mek": encoded(40),
+        "crypto_metadata": {"iv": encoded(12)},
+    }
+    shared = {"material_revision": revision, "label": "Keep me", **envelope}
+    created = client.post("/vault/messages", headers=release_ready, json=shared)
+    assert created.status_code == 201, created.text
+    shared_url = f"/vault/messages/{created.json()['id']}"
+
+    def new_set(generation: str) -> dict[str, Any]:
+        return {
+            "recovery_threshold": 1,
+            "recovery_total": 1,
+            "recovery_generation": generation * 32,
+            "expected_revision": revision,
+        }
+
+    # A draft made before the reset must not be a way around it.
+    draft = client.post("/vault/recovery-ceremony", headers=release_ready, json=new_set("a"))
+    assert draft.status_code == 200, draft.text
+    finalize_url = f"/vault/recovery-ceremony/{draft.json()['ceremony_id']}/finalize"
+
+    email, new = owner_email(), "BrandNewPass123!"
+    client.post("/auth/password-reset/request", json={"email": email})
+    body = {"token": reset_token(), "password": new}
+    assert client.post("/auth/password-reset/confirm", json=body).status_code == 200
+    assert client.post("/auth/login", json={"email": email, "password": new}).status_code == 200
+
+    owner_material = {
+        "wrapped_owner_key": encoded(60),
+        "owner_key_crypto_version": 2,
+        "owner_key_kdf_algorithm": "PBKDF2-SHA256",
+        "owner_key_kdf_salt": encoded(16),
+        "owner_key_kdf_parameters": {"iterations": 600000},
+    }
+    vault_material = {
+        "wrapped_vmk": encoded(40),
+        "vmk_kdf_salt": encoded(16),
+        "vmk_kdf_parameters": {"iterations": 600000},
+    }
+    private_letter = {
+        "material_revision": revision,
+        "recipient_id": recipient_id,
+        "private_message_id": "a" * 32,
+        "content_version": 2,
+        "code_revision": 1,
+        "crypto_version": 2,
+        **envelope,
+        "wrapped_mek": encoded(60),
+    }
+    private_code = {
+        "material_revision": revision,
+        "expected_code_revision": 1,
+        "wrapped_private_code": encoded(64),
+        "private_code_check": encoded(28),
+        "rewrapped_meks": {str(letter_id): {"content_version": 1, "wrapped_mek": encoded(60)}},
+    }
+    with SessionLocal() as db:
+        person = db.query(Beneficiary).filter(Beneficiary.share_index.isnot(None)).first()
+        assert person and person.share_index != 3
+        person_url, person_email = f"/beneficiaries/{person.id}", person.email
+    replacements: list[tuple[str, str, dict[str, Any]]] = [
+        ("PUT", shared_url, {"material_revision": revision, **envelope}),
+        (
+            "PUT",
+            "/vault/crypto-material",
+            {"expected_revision": revision, **vault_material, **owner_material},
+        ),
+        ("PUT", "/vault/owner-key", {"expected_revision": revision, **owner_material}),
+        ("PUT", f"/vault/private-messages/{letter_id}", private_letter),
+        ("PUT", f"/vault/private-codes/{recipient_id}", private_code),
+        ("POST", "/vault/recovery-ceremony", new_set("b")),
+        ("POST", finalize_url, {"stored_indexes": [1]}),
+        ("PUT", person_url, {"email": "attacker@example.com"}),
+        ("PUT", person_url, {"share_index": None}),
+        ("POST", f"{person_url}/assign-share", {"share_index": 3}),
+        ("DELETE", person_url, {}),
+    ]
+
+    def stored() -> list[tuple[Any, ...]]:
+        with SessionLocal() as db:
+            return [
+                tuple(row)
+                for model in (Vault, VaultMessage, Beneficiary, RecoveryCeremony)
+                for row in db.query(*model.__table__.columns).order_by(model.id)
+            ]
+
+    before = stored()
+    for method, url, payload in replacements:
+        response = client.request(method, url, json=payload)
+        assert response.status_code == 409, (url, response.text)
+        assert "reset recently" in response.json()["detail"], url
+    # This route refuses every change at any time, so it needs no waiting period.
+    policy = {"recovery_threshold": 1, "recovery_total": 1}
+    assert client.put("/vault/recovery-policy", json=policy).status_code == 409
+    assert stored() == before
+    assert client.put(shared_url, json={"label": "Renamed"}).status_code == 200
+    # The People form always sends the email, so an unchanged one must not count as a change.
+    renamed = {"name": "Renamed", "email": person_email.upper()}
+    assert client.put(person_url, json=renamed).status_code == 200
+
+    with SessionLocal() as db:
+        db.query(AuditEvent).filter_by(event_type="auth.password_reset").update(
+            {"timestamp": datetime.now(UTC) - timedelta(hours=72, seconds=1)}
+        )
+        db.commit()
+    for method, url, payload in replacements:
+        assert "reset recently" not in client.request(method, url, json=payload).text, url
+    client.cookies.clear()
+
+
 def test_expired_reset_link_is_refused(client: TestClient, auth: Headers) -> None:
     from models import EmailVerificationToken
 

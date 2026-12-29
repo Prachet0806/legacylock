@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     db_pool_timeout: int = Field(default=10, ge=1, le=60)
     max_beneficiaries_per_vault: int = Field(default=25, ge=1, le=255)
     max_messages_per_vault: int = Field(default=100, ge=1, le=10000)
+    private_authoring_enabled: bool = False
     migrated_schema_only: bool = False
     operations_token: str = ""
     # JWT RS256 keys (paths relative to backend/ or absolute)

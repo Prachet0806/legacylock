@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import {useEffect,useState} from "react";
-import {getReadiness,reportDrill,type Readiness,listMessages,getMessage,ivOf} from "../../../lib/api/owner";
+import {getReadiness,reportDrill,type Readiness} from "../../../lib/api/owner";
 import {verifyRecovery,subscribe,isUnlocked} from "../../../lib/crypto-session";
 import {SecurityChecklist} from "../../../components/security";
 
@@ -12,9 +12,7 @@ export default function SecurityCenterPage(){
  async function drill(){
    if(!state?.generation)return;setBusy(true);setError("");
    try{
-     const messages=await listMessages();if(!messages.length)throw new Error("Save an encrypted sample message before running a drill.");
-     const m=await getMessage(messages[0].id);
-     await verifyRecovery(shares,state.threshold,state.generation,{v:m.crypto_version,algo:"AES-256-GCM",kdf:null,iv_b64:ivOf(m.crypto_metadata),wrapped_mek_b64:m.wrapped_mek,ciphertext_b64:m.ciphertext});
+     await verifyRecovery(shares,state.threshold,state.generation);
      await reportDrill({material_revision:state.material_revision,assignment_signature:state.assignment_signature,generation:state.generation});
      await reload();
    }catch(e){setError((e instanceof Error&&e.message)||"These shares did not open the sample message. Check that both belong to this vault.");}
@@ -36,7 +34,7 @@ export default function SecurityCenterPage(){
  <p className="mt-4 text-sm text-muted">Recipient possession has not been independently verified. Assignment labels and owner acknowledgments do not prove safe storage.</p>
  {state.owner_reported_drill&&<p className="mt-3 text-sm">Last owner-reported drill: {new Date(state.owner_reported_drill.reported_at).toLocaleString()}</p>}
  </section>
- {state.generation&&state.ceremony_status === "READY"&&<section className="surface-lg mt-4"><h2 className="font-semibold">Run a local recovery drill</h2><p className="supporting mt-2">Enter {state.threshold} distinct current shares. This browser reconstructs the key and decrypts a sample. Only the generation, material revision, assignment signature, and report time are recorded.</p>
+ {state.generation&&state.ceremony_status === "READY"&&<section className="surface-lg mt-4"><h2 className="font-semibold">Run a local recovery drill</h2><p className="supporting mt-2">Enter {state.threshold} distinct current shares. This browser reconstructs the family key and compares it with your unlocked vault key. Only the generation, material revision, assignment signature, and report time are recorded.</p>
  {shares.map((value,i)=><label key={i} className="label mt-4">Share {i+1}<textarea className="input font-mono" autoComplete="off" value={value} onChange={e=>setShares(old=>old.map((s,j)=>j===i?e.target.value:s))}/></label>)}
  <button className="btn-primary mt-4" disabled={busy||shares.some(s=>!s.trim())} onClick={drill}>{busy?"Verifying locally…":"Verify and record drill"}</button></section>}
  </>}

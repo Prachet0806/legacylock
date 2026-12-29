@@ -18,6 +18,10 @@ export interface MessageMeta {
   label: string;
   created_at: string;
   category?: string | null;
+  crypto_version?: number;
+  recipient_id?: number | null;
+  private_message_id?: string | null;
+  content_version?: number | null;
 }
 export interface MessageDetail {
   id: number;
@@ -30,9 +34,14 @@ export interface MessageDetail {
   created_at: string;
   category?: string | null;
   coverage_tags?: string[];
+  recipient_id?: number | null;
+  private_message_id?: string | null;
+  content_version?: number | null;
+  code_revision?: number | null;
+  vault_id?: number | null;
 }
 
-export const listMessages = (beforeId?: number) => ownerFetch<MessageMeta[]>(`/vault/messages?limit=50${beforeId ? `&before_id=${beforeId}` : ""}`);
+export const listMessages = (beforeId?: number) => ownerFetch<MessageMeta[]>(`/vault/messages?kind=shared&limit=50${beforeId ? `&before_id=${beforeId}` : ""}`);
 export const getMessage = (id: number) => ownerFetch<MessageDetail>(`/vault/messages/${id}`);
 
 /** IV lives inside crypto_metadata ({ iv: base64 }). Empty string if absent. */
@@ -58,12 +67,19 @@ export const deleteMessage = (id: number) =>
   ownerFetch<void>(`/vault/messages/${id}`, { method: "DELETE" });
 
 export interface CryptoMaterial {
+  vault_id: number;
   material_revision: number;
   wrapped_vmk: string | null;
   vmk_crypto_version: number | null;
   vmk_kdf_algorithm: string | null;
   vmk_kdf_salt: string | null;
   vmk_kdf_parameters: { iterations: number } | null;
+  wrapped_owner_key: string | null;
+  owner_key_crypto_version: number | null;
+  owner_key_kdf_algorithm: string | null;
+  owner_key_kdf_salt: string | null;
+  owner_key_kdf_parameters: { iterations: 600000 } | null;
+  private_authoring_enabled: boolean;
 }
 export const getCryptoMaterial = () => ownerFetch<CryptoMaterial>("/vault/crypto-material");
 export const putCryptoMaterial = (body: {
@@ -73,7 +89,26 @@ export const putCryptoMaterial = (body: {
   vmk_kdf_algorithm: "PBKDF2-SHA256";
   vmk_kdf_salt: string;
   vmk_kdf_parameters: { iterations: number };
+  wrapped_owner_key?: string;
+  owner_key_crypto_version?: 2;
+  owner_key_kdf_algorithm?: "PBKDF2-SHA256";
+  owner_key_kdf_salt?: string;
+  owner_key_kdf_parameters?: { iterations: 600000 };
 }) => ownerFetch<{ message: string }>("/vault/crypto-material", { method: "PUT", body: JSON.stringify(body) });
+
+export const putOwnerKey = (body: { expected_revision: number; wrapped_owner_key: string; owner_key_crypto_version: 2; owner_key_kdf_algorithm: "PBKDF2-SHA256"; owner_key_kdf_salt: string; owner_key_kdf_parameters: { iterations: 600000 } }) =>
+  ownerFetch<{ material_revision: number }>("/vault/owner-key", { method: "PUT", body: JSON.stringify(body) });
+export interface PrivateCodeRecord {
+  vault_id: number; recipient_id: number; recipient_name: string; material_revision: number;
+  code_revision: number; wrapped_private_code: string | null; private_code_check: string | null;
+  messages: { id: number; private_message_id: string; content_version: number; wrapped_mek: string; code_revision: number }[];
+}
+export const getPrivateCode = (id: number) => ownerFetch<PrivateCodeRecord>(`/vault/private-codes/${id}`);
+export const putPrivateCode = (id: number, body: { material_revision: number; expected_code_revision: number; wrapped_private_code: string; private_code_check: string; rewrapped_meks: Record<number, { content_version: number; wrapped_mek: string }> }) =>
+  ownerFetch<{ code_revision: number }>(`/vault/private-codes/${id}`, { method: "PUT", body: JSON.stringify(body) });
+export interface PrivateMessageBody { material_revision: number; recipient_id: number; private_message_id: string; content_version: number; code_revision: number; ciphertext: string; wrapped_mek: string; crypto_version: 2; crypto_metadata: { iv: string } }
+export const createPrivateMessage = (body: PrivateMessageBody) => ownerFetch<{ id: number }>("/vault/private-messages", { method: "POST", body: JSON.stringify(body) });
+export const updatePrivateMessage = (id: number, body: PrivateMessageBody) => ownerFetch<{ id: number; content_version: number }>(`/vault/private-messages/${id}`, { method: "PUT", body: JSON.stringify(body) });
 
 export interface RecoveryPolicy {
   ceremony_id?: number;
@@ -129,6 +164,9 @@ export interface Beneficiary {
   invitation_sent_at: string | null;
   invitation_accepted_at: string | null;
   created_at: string;
+  private_code_revision?: number;
+  private_code_tested_revision?: number;
+  private_message_count?: number;
 }
 export const listBeneficiaries = () => ownerFetch<Beneficiary[]>("/beneficiaries");
 export const addBeneficiary = (body: { name: string; email: string }) =>

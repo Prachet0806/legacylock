@@ -189,6 +189,9 @@ export default function Dashboard() {
         </div>
       </section>}
 
+      {status !== "triggered" && (counts?.messages ?? 0) > 0 && recovery && recovery.eligible_assignments < recovery.threshold &&
+        <p className="surface-lg mt-4 text-sm text-warn" role="status">Saved, but messages cannot be delivered yet. {recovery.eligible_assignments} of {recovery.threshold} share holders have accepted.</p>}
+
       {checkinError && (
         <section className="surface-lg mt-4 !border-danger/50" role="alert" aria-live="polite">
           <h2 className="font-semibold text-danger">Check-in could not be completed</h2>

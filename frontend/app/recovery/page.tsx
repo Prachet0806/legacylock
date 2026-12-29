@@ -160,6 +160,7 @@ export default function RecoveryPage() {
       <div className="flex flex-col items-center text-center">
         <VaultIcon className="h-7 w-7 text-accent" />
         <h1 className="mt-3 text-2xl font-semibold tracking-tight">Messages for you</h1>
+        <Link href="/recovery/private" className="btn-secondary mt-4">Test your private code or read your letters →</Link>
       </div>
       {released && (
         <div className="my-6 flex justify-center">
@@ -180,8 +181,8 @@ export default function RecoveryPage() {
             <h2 className="max-w-full break-words text-lg font-semibold">The vault of {owner} is open to you</h2>
             <p className="max-w-sm text-base leading-7">
               {threshold === 1
-                ? "You need one recovery share to read the messages."
-                : `You need ${threshold} of the ${total} recovery shares to read the messages. Different people hold them, so you may need to contact the others first.`}
+                ? "You need one recovery share to read shared messages."
+                : `You need ${threshold} of the ${total} recovery shares to read shared messages. Different people hold them, so you may need to contact the others first.`}
             </p>
             <button type="button" className="btn-primary mt-2 min-w-44" onClick={() => setStep(2)}>
               Continue

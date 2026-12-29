@@ -106,7 +106,9 @@ def get_current_beneficiary(request: Request, db: Session = Depends(get_db)) -> 
         return None
     # Lifecycle gate: only accepted beneficiaries hold usable sessions.
     # Deleted rows already 401 via the lookup above.
-    if beneficiary.invitation_status != "accepted":
+    from services.recipient_access import can_sign_in
+
+    if not can_sign_in(beneficiary):
         return None
     from services.sessions import valid_family
 

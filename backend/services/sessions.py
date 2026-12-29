@@ -92,13 +92,10 @@ def rotate(db, raw, role):
         raise HTTPException(401, "Invalid or expired session")
     if role == "beneficiary":
         from models import Beneficiary
+        from services.recipient_access import can_sign_in
 
         ben = db.get(Beneficiary, family.principal_id)
-        if (
-            not ben
-            or ben.invitation_status != "accepted"
-            or ben.contact_revision != family.contact_revision
-        ):
+        if not ben or not can_sign_in(ben) or ben.contact_revision != family.contact_revision:
             raise HTTPException(401, "Invalid or expired session")
     if refresh.consumed_at:
         if now - utc(refresh.consumed_at) <= timedelta(seconds=10):
@@ -125,7 +122,7 @@ def revoke_cookie(db, raw, role):
     return None
 
 
-def revoke_beneficiary(db, ben):
+def revoke_beneficiary(db, ben, *, preserve_release_notice: bool = False):  # type: ignore[no-untyped-def]
     db.query(AuthSession).filter_by(role="beneficiary", principal_id=ben.id).update(
         {"revoked": True}, synchronize_session=False
     )
@@ -133,4 +130,4 @@ def revoke_beneficiary(db, ben):
         {"consumed_at": datetime.now(UTC)}, synchronize_session=False
     )
     ben.session_jti = ben.refresh_hash = ben.refresh_expires_at = None
-    cancel_recipient(db, ben.id)
+    cancel_recipient(db, ben.id, preserve_release_notice=preserve_release_notice)

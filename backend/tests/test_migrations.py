@@ -64,13 +64,18 @@ def test_migrated_schema_matches_models():
 def test_expand_migration_preserves_real_legacy_crypto_and_checkin_state(tmp_path, monkeypatch):
     import base64
     import json
+    import re
     from datetime import UTC, datetime
 
+    import pytest
     from alembic.config import Config
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     from cryptography.hazmat.primitives.keywrap import aes_key_unwrap, aes_key_wrap
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import Session
 
     from alembic import command
+    from models import Beneficiary, ReleaseRecipient, VaultMessage
 
     url = f"sqlite:///{tmp_path / 'representative-old-schema.db'}"
     monkeypatch.setenv("DATABASE_URL", url)
@@ -125,14 +130,20 @@ def test_expand_migration_preserves_real_legacy_crypto_and_checkin_state(tmp_pat
             text("UPDATE vault SET recovery_generation=:generation WHERE id=1"),
             dict(generation="a" * 32),
         )
-        connection.execute(
-            text(
-                "INSERT INTO beneficiary "
-                "(vault_id,name,email,share_index,invitation_status,created_at,updated_at) "
-                "VALUES (1,'Legacy recipient','legacy-recipient@example.com',1,'accepted',:now,:now)"
-            ),
-            stamps,
-        )
+        for index in (1, 2):
+            connection.execute(
+                text(
+                    "INSERT INTO beneficiary "
+                    "(vault_id,name,email,share_index,invitation_status,created_at,updated_at) "
+                    "VALUES (1,:name,:email,:share,'accepted',:now,:now)"
+                ),
+                dict(
+                    stamps,
+                    name=f"Legacy recipient {index}",
+                    email=f"legacy-recipient-{index}@example.com",
+                    share=index,
+                ),
+            )
         connection.execute(
             text(
                 "INSERT INTO vault_message "
@@ -163,7 +174,7 @@ def test_expand_migration_preserves_real_legacy_crypto_and_checkin_state(tmp_pat
             connection.execute(
                 text(
                     "SELECT ceremony_generation FROM beneficiary "
-                    "WHERE email='legacy-recipient@example.com'"
+                    "WHERE email='legacy-recipient-1@example.com'"
                 )
             ).scalar_one()
             is None
@@ -178,4 +189,93 @@ def test_expand_migration_preserves_real_legacy_crypto_and_checkin_state(tmp_pat
             AESGCM(recovered_mek).decrypt(iv, base64.b64decode(persisted.ciphertext), None)
             == b"legacy fixture survives expansion"
         )
+        identities = connection.execute(
+            text("SELECT recipient_instance_id,private_code_revision FROM beneficiary ORDER BY id")
+        ).all()
+        assert len(identities) == 2
+        assert len({row.recipient_instance_id for row in identities}) == 2
+        assert all(re.fullmatch(r"[0-9a-f]{32}", row.recipient_instance_id) for row in identities)
+        assert all(row.private_code_revision == 0 for row in identities)
+        assert connection.execute(text("SELECT count(*) FROM release_recipient")).scalar_one() == 0
+        assert connection.execute(
+            text("SELECT crypto_version,recipient_id,private_message_id FROM vault_message")
+        ).one() == (1, None, None)
+
+    # SQLite can reuse a deleted integer primary key. The immutable roster
+    # retains the old identity, so a replacement at the same email is distinct.
+    with Session(db_engine) as session:
+        old = session.query(Beneficiary).order_by(Beneficiary.id.desc()).first()
+        old_id, old_identity, old_email = old.id, old.recipient_instance_id, old.email
+        session.add(
+            ReleaseRecipient(
+                vault_id=old.vault_id,
+                beneficiary_id=old_id,
+                recipient_instance_id=old_identity,
+                email=old_email,
+                contact_revision=old.contact_revision,
+            )
+        )
+        session.commit()
+        session.delete(old)
+        session.commit()
+        replacement = Beneficiary(vault_id=1, name="Replacement", email=old_email)
+        session.add(replacement)
+        session.commit()
+        assert replacement.id == old_id
+        assert replacement.recipient_instance_id != old_identity
+        roster = session.get(ReleaseRecipient, (1, old_id))
+        assert (roster.recipient_instance_id, roster.email) == (old_identity, old_email)
+
+        private = VaultMessage(
+            vault_id=1,
+            recipient_id=replacement.id,
+            private_message_id="a" * 32,
+            content_version=1,
+            code_revision=1,
+            crypto_version=2,
+            label="Private letter",
+            ciphertext="opaque-fixture",
+            wrapped_mek="opaque-fixture",
+            crypto_metadata="{}",
+        )
+        session.add(private)
+        session.commit()
+        with pytest.raises(IntegrityError):
+            session.add(
+                VaultMessage(
+                    vault_id=1,
+                    recipient_id=replacement.id,
+                    private_message_id="b" * 32,
+                    content_version=1,
+                    code_revision=1,
+                    crypto_version=2,
+                    label="Leaked private title",
+                    ciphertext="opaque-fixture",
+                    wrapped_mek="opaque-fixture",
+                    crypto_metadata="{}",
+                )
+            )
+            session.commit()
+        session.rollback()
+        with pytest.raises(IntegrityError):
+            session.add(
+                VaultMessage(
+                    vault_id=1,
+                    recipient_id=replacement.id,
+                    private_message_id="b" * 32,
+                    content_version=None,
+                    code_revision=1,
+                    crypto_version=2,
+                    label="Private letter",
+                    ciphertext="opaque-fixture",
+                    wrapped_mek="opaque-fixture",
+                    crypto_metadata="{}",
+                )
+            )
+            session.commit()
+        session.rollback()
+        with pytest.raises(IntegrityError):
+            session.execute(text("UPDATE vault SET wrapped_owner_key='partial' WHERE id=1"))
+            session.commit()
+        session.rollback()
     db_engine.dispose()

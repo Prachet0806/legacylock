@@ -25,6 +25,8 @@ uvicorn main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
 
 The seeded credentials above are synthetic local fixtures. Registration otherwise needs `REGISTRATION_INVITE_CODE`. Development suppresses provider calls without credentials and logs no email bodies; it does not exercise real inbox delivery.
 
+Private-letter storage is added by Alembic revision `0011_private_message_foundation`. New private-key, code and letter writes are gated by server-side `PRIVATE_AUTHORING_ENABLED` (default `false`); set it to `true` only in an isolated test environment after applying the migration. Shared messages continue to use format 1. Once format 2 data exists, turning the flag off still permits reading existing letters and rotating existing codes. The [family guide](private-and-shared-messages-user-guide.md) describes the owner and recipient flows. Qualify migration, late-claim access, delivery cancellation and private restore on the actual PostgreSQL deployment before enabling the feature for families.
+
 In another terminal:
 
 ```sh
@@ -45,6 +47,7 @@ Run backend commands from `backend/`:
 ```sh
 python -m pytest tests -q
 python ../scripts/quality_gate.py
+python -m pytest tests/test_private_messages.py -q
 pip-audit -r requirements.lock.txt --no-deps --disable-pip
 # PostgreSQL profile: USE_POSTGRES=1 and TEST_DATABASE_URL=postgresql+psycopg://.../isolated_test
 ```

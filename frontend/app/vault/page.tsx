@@ -122,7 +122,7 @@ export default function VaultPage() {
       const [rows,status]=await Promise.all([listMessages(beforeId),getVaultStatus()]);
       assertEpoch(epoch);
       setReleased(status.status === "triggered");
-      setMessages(old=>beforeId?[...old,...rows]:rows);
+      setMessages(old=>beforeId?[...old,...rows.filter(m=>m.crypto_version !== 2)]:rows.filter(m=>m.crypto_version !== 2));
       setHasMore(rows.length === 50);
       setLoadFailed(false);
     } catch (e) {
@@ -154,7 +154,16 @@ export default function VaultPage() {
         vmk_kdf_algorithm: mat.vmk_kdf_algorithm as "PBKDF2-SHA256",
         vmk_kdf_salt_b64: mat.vmk_kdf_salt,
         vmk_kdf_parameters: mat.vmk_kdf_parameters,
-      });
+      }, mat.wrapped_owner_key && mat.owner_key_kdf_salt && mat.owner_key_kdf_parameters ? {
+        vaultId: mat.vault_id,
+        material: {
+          wrapped_owner_key: mat.wrapped_owner_key,
+          owner_key_crypto_version: 2,
+          owner_key_kdf_algorithm: "PBKDF2-SHA256",
+          owner_key_kdf_salt: mat.owner_key_kdf_salt,
+          owner_key_kdf_parameters: mat.owner_key_kdf_parameters,
+        },
+      } : undefined);
     } catch (e) {
       // WebCrypto reports a wrong passphrase as an OperationError with an empty message.
       setErr(e instanceof DOMException
@@ -334,6 +343,8 @@ export default function VaultPage() {
           {showForm ? "Close" : "New secret"}
         </button>
       </div>
+
+      <Link href="/vault/private" className="btn-secondary mb-5 text-sm">Private letters and recipient codes →</Link>
 
       {released && <p className="mb-4 text-sm text-muted">This vault has been released. New secrets and key changes are disabled; existing secrets can be read or deleted.</p>}
       {showForm && !released && (

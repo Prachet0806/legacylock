@@ -16,7 +16,14 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from config import get_settings
-from models import Beneficiary, BusinessEvent, DeliveryAttempt, DeliveryJob, VaultStatus
+from models import (
+    Beneficiary,
+    BusinessEvent,
+    DeliveryAttempt,
+    DeliveryJob,
+    VaultStatus,
+)
+from services.recipient_access import has_roster, roster_matches
 
 # The provider ignores a repeated idempotency key for 24 hours, so retries stop before that.
 # Release notices go on for a week: a possible duplicate is better than no notice.
@@ -100,6 +107,7 @@ def enqueue(
         event_id=business_event.id,
         recipient_key=recipient_key,
         beneficiary_id=beneficiary.id if beneficiary else None,
+        recipient_instance_id=beneficiary.recipient_instance_id if beneficiary else None,
         contact_revision=beneficiary.contact_revision if beneficiary else None,
         channel="email",
         state="READY",
@@ -114,11 +122,21 @@ def enqueue(
     return job
 
 
-def cancel_recipient(db, beneficiary_id):
-    db.query(DeliveryJob).filter(
+def cancel_recipient(db, beneficiary_id, preserve_release_notice=False):
+    # An attempt already recorded is the point of no return: the provider call
+    # may be in flight, so contact changes cannot promise to retract it.
+    started = (
+        db.query(DeliveryAttempt.id).filter(DeliveryAttempt.id == DeliveryJob.claim_token).exists()
+    )
+    query = db.query(DeliveryJob).filter(
         DeliveryJob.beneficiary_id == beneficiary_id,
         DeliveryJob.state.in_(["READY", "RETRY_WAIT", "CLAIMED"]),
-    ).update(
+        ~started,
+    )
+    if preserve_release_notice:
+        released_events = db.query(BusinessEvent.id).filter(BusinessEvent.kind == "released")
+        query = query.filter(~DeliveryJob.event_id.in_(released_events))
+    query.update(
         {"state": "CANCELLED", "payload": None, "claim_token": None}, synchronize_session=False
     )
 
@@ -218,7 +236,14 @@ async def deliver_one(job_id, token, session_factory):
             job.state, job.last_error, job.claim_token = "DEAD", "retry_window_expired", None
             db.commit()
             return
-        obsolete = job.beneficiary_id and (not ben or ben.contact_revision != job.contact_revision)
+        obsolete = job.beneficiary_id and (
+            not ben
+            or ben.contact_revision != job.contact_revision
+            or (
+                job.recipient_instance_id is not None
+                and ben.recipient_instance_id != job.recipient_instance_id
+            )
+        )
         if business.kind.startswith("grace"):
             status = db.query(VaultStatus).filter_by(vault_id=business.vault_id).first()
             obsolete = (
@@ -239,6 +264,41 @@ async def deliver_one(job_id, token, session_factory):
             job.state, job.last_error, job.claim_token = "DEAD", "payload_unavailable", None
             db.commit()
             return
+        # Owner contact edits and this final check take the same vault lock.
+        # A change committed before the attempt starts wins and prevents send.
+        if job.beneficiary_id:
+            from services.trigger_service import lock_status
+
+            lock_status(db, business.vault_id)
+            job = (
+                db.query(DeliveryJob)
+                .filter_by(id=job_id, claim_token=token, state="CLAIMED")
+                .populate_existing()
+                .with_for_update()
+                .first()
+            )
+            ben = (
+                db.query(Beneficiary).filter_by(id=job.beneficiary_id).populate_existing().first()
+                if job
+                else None
+            )
+            current = bool(
+                job
+                and ben
+                and ben.contact_revision == job.contact_revision
+                and ben.email == data["to"]
+                and (
+                    job.recipient_instance_id is None
+                    or ben.recipient_instance_id == job.recipient_instance_id
+                )
+            )
+            if current and business.kind == "released":
+                current = roster_matches(db, ben) or not has_roster(db, business.vault_id)
+            if not current:
+                if job:
+                    job.state, job.payload, job.claim_token = "CANCELLED", None, None
+                    db.commit()
+                return
         # A persisted start can remain incomplete after process death or timeout.
         # It means a call was about to start, never proof of inbox delivery.
         db.add(DeliveryAttempt(id=token, job_id=job.id, started_at=datetime.now(UTC)))

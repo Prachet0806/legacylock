@@ -12,6 +12,7 @@ from models import (
     Beneficiary,
     BusinessEvent,
     HeartbeatConfig,
+    ReleaseRecipient,
     User,
     Vault,
     VaultStatus,
@@ -94,9 +95,18 @@ def release_locked(db, vs, reason, now, actor_type="system", actor_id=0):
     business = event(db, vs.vault_id, "released", vs.version)
     vault = db.get(Vault, vs.vault_id)
     owner_email = vault.owner.email
-    for ben in (
-        db.query(Beneficiary).filter_by(vault_id=vs.vault_id, invitation_status="accepted").all()
-    ):
+    # Snapshot all listed people, including those who have not accepted. The
+    # roster and every notice are committed with the irreversible transition.
+    for ben in db.query(Beneficiary).filter_by(vault_id=vs.vault_id).order_by(Beneficiary.id):
+        db.add(
+            ReleaseRecipient(
+                vault_id=vs.vault_id,
+                beneficiary_id=ben.id,
+                recipient_instance_id=ben.recipient_instance_id,
+                email=ben.email,
+                contact_revision=ben.contact_revision,
+            )
+        )
         enqueue(
             db,
             business,
@@ -108,9 +118,9 @@ def release_locked(db, vs, reason, now, actor_type="system", actor_id=0):
             "in. LegacyLock does not know why.\n\n"
             f"1. Go to {get_settings().frontend_origin()}/access/login and ask for a sign-in "
             "link with this email address.\n"
-            f"2. Have {vault.recovery_threshold} recovery shares ready. You may need to contact "
-            "the other trusted people for theirs.\n\n"
-            "LegacyLock does not store shares and never asks for one by email.",
+            f"2. To read shared messages, gather {vault.recovery_threshold} recovery shares. "
+            "To read a letter addressed only to you, use the private code the owner gave you.\n\n"
+            "LegacyLock does not store shares and never asks for a share or code by email.",
             beneficiary=ben,
         )
     record_audit(

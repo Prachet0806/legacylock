@@ -12,6 +12,7 @@ from .remediation import (
     DeliveryAttempt,
     DeliveryJob,
     RecoveryCeremony,
+    ReleaseRecipient,
     SessionRefresh,
     WorkerCheckpoint,
 )
@@ -37,6 +38,7 @@ __all__ = [
     "DeliveryAttempt",
     "DeliveryJob",
     "RecoveryCeremony",
+    "ReleaseRecipient",
     "SessionRefresh",
     "WorkerCheckpoint",
 ]

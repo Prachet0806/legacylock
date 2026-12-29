@@ -24,6 +24,7 @@ from models import (
     EmailVerificationToken,
     HeartbeatConfig,
     NotificationLog,
+    ReleaseRecipient,
     Vault,
     VaultMessage,
     VaultStatus,
@@ -45,7 +46,7 @@ def inventory(db):
         "invalid_message_envelope": 0,
         "oversized_existing_message": 0,
         "uninitialized_with_messages": 0,
-        "schema_revision_mismatch": int(schema_revision != "0010_email_only_delivery"),
+        "schema_revision_mismatch": int(schema_revision != "0011_private_message_foundation"),
     }
     for vault in db.query(Vault).order_by(Vault.id).yield_per(100):
         bundle = [
@@ -55,6 +56,11 @@ def inventory(db):
             vault.vmk_kdf_algorithm,
             vault.vmk_kdf_salt,
             vault.vmk_kdf_parameters,
+            vault.wrapped_owner_key,
+            vault.owner_key_crypto_version,
+            vault.owner_key_kdf_algorithm,
+            vault.owner_key_kdf_salt,
+            vault.owner_key_kdf_parameters,
             vault.recovery_generation,
             vault.recovery_threshold,
             vault.recovery_total,
@@ -75,6 +81,50 @@ def inventory(db):
                 anomalies["invalid_wrapped_key"] += 1
         elif db.query(VaultMessage.id).filter_by(vault_id=vault.id).first():
             anomalies["uninitialized_with_messages"] += 1
+        if vault.wrapped_owner_key:
+            try:
+                params = json.loads(vault.owner_key_kdf_parameters)
+                if (
+                    len(base64.b64decode(vault.wrapped_owner_key, validate=True)) != 60
+                    or len(base64.b64decode(vault.owner_key_kdf_salt, validate=True)) != 16
+                    or vault.owner_key_crypto_version != 2
+                    or vault.owner_key_kdf_algorithm != "PBKDF2-SHA256"
+                    or params != {"iterations": 600_000}
+                ):
+                    anomalies["invalid_wrapped_key"] += 1
+            except (ValueError, TypeError, KeyError):
+                anomalies["invalid_wrapped_key"] += 1
+    for recipient in db.query(Beneficiary).order_by(Beneficiary.id).yield_per(100):
+        digest.update(
+            json.dumps(
+                [
+                    recipient.id,
+                    recipient.vault_id,
+                    recipient.recipient_instance_id,
+                    recipient.wrapped_private_code,
+                    recipient.private_code_check,
+                    recipient.private_code_revision,
+                ],
+                separators=(",", ":"),
+            ).encode()
+        )
+    for roster in (
+        db.query(ReleaseRecipient)
+        .order_by(ReleaseRecipient.vault_id, ReleaseRecipient.beneficiary_id)
+        .yield_per(100)
+    ):
+        digest.update(
+            json.dumps(
+                [
+                    roster.vault_id,
+                    roster.beneficiary_id,
+                    roster.recipient_instance_id,
+                    roster.email,
+                    roster.contact_revision,
+                ],
+                separators=(",", ":"),
+            ).encode()
+        )
     for message in db.query(VaultMessage).order_by(VaultMessage.id).yield_per(100):
         digest.update(
             json.dumps(
@@ -85,6 +135,10 @@ def inventory(db):
                     message.wrapped_mek,
                     message.crypto_version,
                     message.crypto_metadata,
+                    message.recipient_id,
+                    message.private_message_id,
+                    message.content_version,
+                    message.code_revision,
                 ],
                 separators=(",", ":"),
             ).encode()
@@ -92,14 +146,30 @@ def inventory(db):
         try:
             metadata = json.loads(message.crypto_metadata)
             ct = base64.b64decode(message.ciphertext, validate=True)
-            if (
-                message.crypto_version != 1
-                or len(ct) < 16
-                or len(base64.b64decode(message.wrapped_mek, validate=True)) != 40
-                or len(base64.b64decode(metadata["iv"], validate=True)) != 12
-            ):
+            if message.crypto_version == 1:
+                valid = (
+                    len(ct) >= 16
+                    and len(base64.b64decode(message.wrapped_mek, validate=True)) == 40
+                    and len(base64.b64decode(metadata["iv"], validate=True)) == 12
+                )
+                max_size = 1024 * 1024 + 16
+            elif message.crypto_version == 2:
+                valid = (
+                    len(ct) >= 17
+                    and len(base64.b64decode(message.wrapped_mek, validate=True)) == 60
+                    and set(metadata) == {"iv"}
+                    and len(base64.b64decode(metadata["iv"], validate=True)) == 12
+                    and message.recipient_id is not None
+                    and message.private_message_id is not None
+                    and message.content_version is not None
+                    and message.code_revision is not None
+                )
+                max_size = 1024 * 1024 + 16
+            else:
+                valid, max_size = False, 0
+            if not valid:
                 anomalies["invalid_message_envelope"] += 1
-            if len(ct) > 1024 * 1024 + 16:
+            if len(ct) > max_size:
                 anomalies["oversized_existing_message"] += 1
         except (ValueError, KeyError, TypeError):
             anomalies["invalid_message_envelope"] += 1
@@ -109,7 +179,7 @@ def inventory(db):
 
     return {
         "schema_revision": schema_revision,
-        "schema_contract": "0010_email_only_delivery",
+        "schema_contract": "0011_private_message_foundation",
         "vaults": db.query(Vault).count(),
         "messages": db.query(VaultMessage).count(),
         "beneficiaries": db.query(Beneficiary).count(),

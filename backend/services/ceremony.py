@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 
 from models import Beneficiary, RecoveryCeremony, Vault
 from services.audit import record_audit
+from services.trigger_service import refuse_after_password_reset
 
 
 def create_draft(db, user, data):
@@ -32,6 +33,9 @@ def create_draft(db, user, data):
     if vault.recovery_generation == data.recovery_generation:
         raise HTTPException(409, "Generation was already used")
     if vault.wrapped_vmk:
+        refuse_after_password_reset(
+            db, int(user.id), datetime.now(UTC), "create new recovery shares"
+        )
         if data.initial_material is not None:
             raise HTTPException(409, "Existing vault keys cannot be replaced by setup")
     else:
@@ -87,6 +91,10 @@ def finalize(db, user, ident, indexes):
     db.refresh(row)
     if row.status == "FINALIZED":
         return {"message": "Already finalized", "material_revision": vault.material_revision}
+    if vault.wrapped_vmk:  # a new set makes the shares already handed out unusable
+        refuse_after_password_reset(
+            db, int(user.id), datetime.now(UTC), "create new recovery shares"
+        )
     if row.status != "DRAFT" or vault.material_revision != row.expected_revision:
         raise HTTPException(409, "Draft is stale or cancelled; restart with fresh shares")
     if sorted(indexes) != list(range(1, row.total + 1)):

@@ -22,6 +22,11 @@ export interface RecoveryMessageMeta {
   label: string;
   category: string | null;
   created_at: string;
+  crypto_version: number;
+  recipient_id: number | null;
+  private_message_id: string | null;
+  content_version: number | null;
+  code_revision: number | null;
 }
 export interface RecoveryMessageDetail {
   id: number;
@@ -33,9 +38,18 @@ export interface RecoveryMessageDetail {
   crypto_version: number;
   category: string | null;
   created_at: string;
+  recipient_id: number | null;
+  private_message_id: string | null;
+  content_version: number | null;
+  code_revision: number | null;
+  vault_id: number;
 }
+export const getPrivateCodeCheck = () => beneficiaryFetch<{ vault_id: number; recipient_id: number; code_revision: number; private_code_check: string | null }>("/access/private-code-check");
+export const reportPrivateCodeTested = (code_revision: number) => beneficiaryFetch<{ code_revision: number }>("/access/private-code-tested", { method: "POST", body: JSON.stringify({ code_revision }) });
 export const listRecoveryMessages = (beforeId?:number) =>
-  beneficiaryFetch<RecoveryMessageMeta[]>(`/access/messages?limit=50${beforeId?`&before_id=${beforeId}`:""}`);
+  beneficiaryFetch<RecoveryMessageMeta[]>(`/access/messages?kind=shared&limit=50${beforeId?`&before_id=${beforeId}`:""}`);
+export const listPrivateRecoveryMessages = (beforeId?: number) =>
+  beneficiaryFetch<RecoveryMessageMeta[]>(`/access/messages?kind=private&limit=50${beforeId ? `&before_id=${beforeId}` : ""}`);
 export const getRecoveryMessage = (id: number) =>
   beneficiaryFetch<RecoveryMessageDetail>(`/access/messages/${id}`);
 export const revokeBeneficiarySession = async () => {

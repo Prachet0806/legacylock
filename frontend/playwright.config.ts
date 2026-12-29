@@ -10,6 +10,7 @@ export default defineConfig({
   workers: 1,
   use: {
     baseURL,
+    channel: process.env.PLAYWRIGHT_BROWSER_CHANNEL as "chrome" | "msedge" | undefined,
   },
   // Serve the app automatically so `npx playwright test` works with no
   // manual `npm run dev`. Reuses your dev server locally when one is up.

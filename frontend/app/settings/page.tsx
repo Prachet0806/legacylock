@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AlertOctagon, ArrowRight, KeyRound, Lock, ShieldCheck, Trash2 } from "lucide-react";
-import { CRYPTO_VERSION, assertEpoch, currentEpoch, materialRevision, rewrap, subscribe, isUnlocked } from "../../lib/crypto-session";
+import { CRYPTO_VERSION, assertEpoch, currentEpoch, materialRevision, rewrap, subscribe, isUnlocked, hasOwnerKey } from "../../lib/crypto-session";
 import { getCryptoMaterial, putCryptoMaterial, wipeVault } from "../../lib/client";
 import { useVault } from "../../lib/store/vault-context";
 import { Modal, PassphraseStrength, SecretInput, Spinner } from "../../components/ui";
@@ -51,7 +51,9 @@ export default function SettingsPage() {
     try {
       const before = currentEpoch();
       const revision = materialRevision();
-      const material = await rewrap(newPass);
+      const current = await getCryptoMaterial();
+      if (current.wrapped_owner_key && !hasOwnerKey()) throw new Error("Unlock your vault again on the Vault page before changing the passphrase.");
+      const material = await rewrap(newPass, current.vault_id);
       assertEpoch(before);
       await putCryptoMaterial({
         expected_revision: revision,
@@ -60,6 +62,7 @@ export default function SettingsPage() {
         vmk_kdf_algorithm: "PBKDF2-SHA256",
         vmk_kdf_salt: material.vmk_kdf_salt_b64,
         vmk_kdf_parameters: material.vmk_kdf_parameters,
+        ...(material.owner ? material.owner : {}),
       });
       sessionChanged();
       notify("success", "Passphrase changed. Same vault key, new wrapping.");

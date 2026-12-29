@@ -1,18 +1,25 @@
+from __future__ import annotations
+
 import base64
 import json
+import re
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from config import get_settings
 from deps import get_db, require_owner
-from models import MessageCategory, User, Vault, VaultMessage
+from models import Beneficiary, MessageCategory, User, Vault, VaultMessage
 from services.audit import record_audit
 from services.auth import verify_password
 from services.trigger_service import lock_status, refuse_after_password_reset
+
+# FastAPI dependency declarations are evaluated by the framework.
+# ruff: noqa: B008
 
 router = APIRouter(
     prefix="/vault",
@@ -91,6 +98,10 @@ class MessageMeta(BaseModel):
     label: str
     created_at: str
     category: str | None = None
+    crypto_version: int = 1
+    recipient_id: int | None = None
+    private_message_id: str | None = None
+    content_version: int | None = None
     model_config = {"from_attributes": True}
 
 
@@ -104,6 +115,11 @@ class MessageDetail(BaseModel):
     created_at: str
     category: str | None = None
     coverage_tags: list[str] = []
+    recipient_id: int | None = None
+    private_message_id: str | None = None
+    content_version: int | None = None
+    code_revision: int | None = None
+    vault_id: int | None = None
     model_config = {"from_attributes": True}
 
 
@@ -115,6 +131,13 @@ class CryptoMaterialResponse(BaseModel):
     vmk_kdf_salt: str | None
     vmk_kdf_parameters: dict | None
     material_revision: int = 0
+    vault_id: int
+    wrapped_owner_key: str | None = None
+    owner_key_crypto_version: int | None = None
+    owner_key_kdf_algorithm: str | None = None
+    owner_key_kdf_salt: str | None = None
+    owner_key_kdf_parameters: dict | None = None
+    private_authoring_enabled: bool = False
 
 
 class CryptoMaterialRequest(BaseModel):
@@ -125,6 +148,11 @@ class CryptoMaterialRequest(BaseModel):
     vmk_kdf_salt: str = Field(..., min_length=1, max_length=10_000)
     vmk_kdf_parameters: dict
     expected_revision: int = Field(..., ge=0)
+    wrapped_owner_key: str | None = None
+    owner_key_crypto_version: Literal[2] | None = None
+    owner_key_kdf_algorithm: Literal["PBKDF2-SHA256"] | None = None
+    owner_key_kdf_salt: str | None = None
+    owner_key_kdf_parameters: dict | None = None
 
 
 class RecoveryPolicyRequest(BaseModel):
@@ -158,6 +186,34 @@ def validate_material(data):
         raise HTTPException(422, "Salt must encode 16 bytes")
     if data.vmk_kdf_parameters != {"iterations": 600_000}:
         raise HTTPException(422, "Version 1 creation requires 600000 iterations")
+
+
+def validate_owner_material(data: CryptoMaterialRequest | OwnerKeyRequest) -> None:
+    if (
+        data.owner_key_crypto_version != 2
+        or data.owner_key_kdf_algorithm != "PBKDF2-SHA256"
+        or data.owner_key_kdf_parameters != {"iterations": 600_000}
+    ):
+        raise HTTPException(422, "Invalid owner key parameters")
+    _exact_b64(data.wrapped_owner_key, "wrapped_owner_key", 60)
+    _exact_b64(data.owner_key_kdf_salt, "owner_key_kdf_salt", 16)
+
+
+def _exact_b64(value: str | None, field: str, length: int) -> None:
+    if value is None:
+        raise HTTPException(422, f"{field} required")
+    _require_b64(value, field, length)
+    if len(base64.b64decode(value, validate=True)) != length:
+        raise HTTPException(422, f"{field} must encode {length} bytes")
+
+
+def apply_owner_material(vault: Vault, data: CryptoMaterialRequest | OwnerKeyRequest) -> None:
+    row = cast(Any, vault)
+    row.wrapped_owner_key = data.wrapped_owner_key
+    row.owner_key_crypto_version = data.owner_key_crypto_version
+    row.owner_key_kdf_algorithm = data.owner_key_kdf_algorithm
+    row.owner_key_kdf_salt = data.owner_key_kdf_salt
+    row.owner_key_kdf_parameters = json.dumps(data.owner_key_kdf_parameters)
 
 
 def apply_material(vault, data):
@@ -263,15 +319,26 @@ def save_message(
 def list_messages(
     before_id: int | None = Query(None, ge=1),
     limit: int = Query(50, ge=1, le=100),
+    kind: Literal["all", "shared", "private"] = "all",
     current_user: User = Depends(require_owner),
     db: Session = Depends(get_db),
 ):
     vault = _get_vault(db, current_user)
     messages = (
         db.query(
-            VaultMessage.id, VaultMessage.label, VaultMessage.created_at, VaultMessage.category
+            VaultMessage.id,
+            VaultMessage.label,
+            VaultMessage.created_at,
+            VaultMessage.category,
+            VaultMessage.crypto_version,
+            VaultMessage.recipient_id,
+            VaultMessage.private_message_id,
+            VaultMessage.content_version,
         )
         .filter(VaultMessage.vault_id == vault.id)
+        .filter(
+            VaultMessage.crypto_version == (1 if kind == "shared" else 2) if kind != "all" else True
+        )
         .filter(VaultMessage.id < before_id if before_id else True)
         .order_by(VaultMessage.id.desc())
         .limit(limit)
@@ -283,6 +350,10 @@ def list_messages(
             label=m.label,
             created_at=m.created_at.isoformat() if m.created_at else "",
             category=m.category,
+            crypto_version=m.crypto_version,
+            recipient_id=m.recipient_id,
+            private_message_id=m.private_message_id,
+            content_version=m.content_version,
         )
         for m in messages
     ]
@@ -326,6 +397,11 @@ def load_message(
         created_at=message.created_at.isoformat() if message.created_at else "",
         category=message.category,
         coverage_tags=tags,
+        recipient_id=message.recipient_id,
+        private_message_id=message.private_message_id,
+        content_version=message.content_version,
+        code_revision=message.code_revision,
+        vault_id=message.vault_id,
     )
 
 
@@ -344,6 +420,10 @@ def delete_message(
     )
     if not message:
         raise HTTPException(status_code=404, detail="Message not found")
+
+    if message.crypto_version == 2:
+        writable(db, vault)
+
     db.delete(message)
     record_audit(db, vault.id, "owner", current_user.id, "message.delete", {})
     db.commit()
@@ -370,6 +450,7 @@ def update_message(
     writable(db, vault, data.material_revision)
     crypto_fields = {"ciphertext", "wrapped_mek", "crypto_metadata"}
     if crypto_fields & data.model_fields_set:
+        refuse_after_password_reset(db, int(current_user.id), datetime.now(UTC), "replace messages")
         if not crypto_fields <= data.model_fields_set or data.material_revision is None:
             raise HTTPException(
                 422, "Crypto replacement requires complete envelope and material revision"
@@ -382,6 +463,9 @@ def update_message(
     )
     if not message:
         raise HTTPException(status_code=404, detail="Message not found")
+
+    if message.crypto_version != 1:
+        raise HTTPException(409, "Use the private-letter editor")
 
     if data.ciphertext is not None:
         _require_b64(data.ciphertext, "ciphertext", 2_000_000)
@@ -432,6 +516,13 @@ def wipe_vault(
         raise HTTPException(status_code=401, detail="Invalid password")
     refuse_after_password_reset(db, int(current_user.id), datetime.now(UTC), "delete messages")
     vault = _get_vault(db, current_user)
+    if (
+        lock_status(db, vault.id).state == "triggered"
+        and db.query(VaultMessage.id).filter_by(vault_id=vault.id, crypto_version=2).first()
+    ):
+        raise HTTPException(
+            409, "This vault was released with private letters, so they can no longer be deleted"
+        )
     db.query(VaultMessage).filter(VaultMessage.vault_id == vault.id).delete()
     record_audit(db, vault.id, "owner", current_user.id, "vault.wipe", {})
     db.commit()
@@ -446,9 +537,9 @@ def wipe_vault(
 def get_crypto_material(
     current_user: User = Depends(require_owner),
     db: Session = Depends(get_db),
-):
+) -> CryptoMaterialResponse:
     """Get wrapped VMK and KDF metadata for vault unlock."""
-    vault = _get_vault(db, current_user)
+    vault = cast(Any, _get_vault(db, current_user))
 
     params = None
     if vault.vmk_kdf_parameters:
@@ -464,6 +555,15 @@ def get_crypto_material(
         vmk_kdf_salt=vault.vmk_kdf_salt,
         vmk_kdf_parameters=params,
         material_revision=vault.material_revision,
+        vault_id=vault.id,
+        wrapped_owner_key=vault.wrapped_owner_key,
+        owner_key_crypto_version=vault.owner_key_crypto_version,
+        owner_key_kdf_algorithm=vault.owner_key_kdf_algorithm,
+        owner_key_kdf_salt=vault.owner_key_kdf_salt,
+        owner_key_kdf_parameters=json.loads(vault.owner_key_kdf_parameters)
+        if vault.owner_key_kdf_parameters
+        else None,
+        private_authoring_enabled=get_settings().private_authoring_enabled,
     )
 
 
@@ -500,14 +600,309 @@ def save_crypto_material(
     db: Session = Depends(get_db),
 ):
     validate_material(data)
+    refuse_after_password_reset(
+        db, int(current_user.id), datetime.now(UTC), "change the vault passphrase"
+    )
     vault = _get_vault(db, current_user)
     writable(db, vault, data.expected_revision)
     if not vault.wrapped_vmk:
         raise HTTPException(409, "Initial setup requires a draft and finalization")
+    if vault.wrapped_owner_key:
+        validate_owner_material(data)
+        apply_owner_material(vault, data)
+    elif data.wrapped_owner_key is not None:
+        raise HTTPException(409, "Create owner key using owner-key setup")
     apply_material(vault, data)
     record_audit(db, vault.id, "owner", current_user.id, "vault.rewrap", {})
     db.commit()
     return {"message": "Wrapping bundle updated", "material_revision": vault.material_revision}
+
+
+class OwnerKeyRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    expected_revision: int = Field(..., ge=1)
+    wrapped_owner_key: str
+    owner_key_crypto_version: Literal[2] = 2
+    owner_key_kdf_algorithm: Literal["PBKDF2-SHA256"] = "PBKDF2-SHA256"
+    owner_key_kdf_salt: str
+    owner_key_kdf_parameters: dict
+
+
+@router.put("/owner-key")
+def create_owner_key(
+    data: OwnerKeyRequest,
+    current_user: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    validate_owner_material(data)
+    if not get_settings().private_authoring_enabled:
+        raise HTTPException(403, "Private authoring is disabled")
+    refuse_after_password_reset(
+        db, int(current_user.id), datetime.now(UTC), "set up private letters"
+    )
+    vault = cast(Any, _get_vault(db, current_user))
+    writable(db, vault, data.expected_revision)
+    if not vault.wrapped_vmk or vault.wrapped_owner_key:
+        raise HTTPException(409, "Owner key already exists or vault setup is incomplete")
+    apply_owner_material(vault, data)
+    vault.material_revision += 1
+    record_audit(db, vault.id, "owner", int(current_user.id), "owner_key.create", {})
+    db.commit()
+    return {"material_revision": vault.material_revision}
+
+
+class RewrappedMek(BaseModel):
+    model_config = {"extra": "forbid"}
+    content_version: int = Field(..., ge=1)
+    wrapped_mek: str
+
+
+class PrivateCodeRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    material_revision: int = Field(..., ge=1)
+    expected_code_revision: int = Field(..., ge=0)
+    wrapped_private_code: str
+    private_code_check: str
+    rewrapped_meks: dict[int, RewrappedMek] = Field(default_factory=dict)
+
+
+@router.get("/private-codes/{recipient_id}")
+def get_private_code(
+    recipient_id: int,
+    current_user: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    vault = cast(Any, _get_vault(db, current_user))
+    recipient = db.query(Beneficiary).filter_by(id=recipient_id, vault_id=vault.id).first()
+    if not recipient:
+        raise HTTPException(404, "Recipient not found")
+    return {
+        "vault_id": vault.id,
+        "recipient_id": recipient.id,
+        "recipient_name": recipient.name,
+        "material_revision": vault.material_revision,
+        "code_revision": recipient.private_code_revision,
+        "code_tested_revision": recipient.private_code_tested_revision,
+        "wrapped_private_code": recipient.wrapped_private_code,
+        "private_code_check": recipient.private_code_check,
+        "messages": [
+            {
+                "id": m.id,
+                "private_message_id": m.private_message_id,
+                "content_version": m.content_version,
+                "wrapped_mek": m.wrapped_mek,
+                "code_revision": m.code_revision,
+            }
+            for m in db.query(VaultMessage)
+            .filter_by(vault_id=vault.id, recipient_id=recipient.id)
+            .order_by(VaultMessage.id)
+            .all()
+        ],
+    }
+
+
+@router.put("/private-codes/{recipient_id}")
+def save_private_code(  # noqa: C901 - atomic code rotation checks each bound letter
+    recipient_id: int,
+    data: PrivateCodeRequest,
+    current_user: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    refuse_after_password_reset(db, int(current_user.id), datetime.now(UTC), "change private codes")
+    vault = cast(Any, _get_vault(db, current_user))
+    writable(db, vault, data.material_revision)
+    if not vault.wrapped_owner_key:
+        raise HTTPException(409, "Set up the owner key first")
+    recipient = (
+        db.query(Beneficiary)
+        .filter_by(id=recipient_id, vault_id=vault.id)
+        .populate_existing()
+        .with_for_update()
+        .first()
+    )
+    if not recipient:
+        raise HTTPException(404, "Recipient not found")
+    recipient = cast(Any, recipient)
+    if recipient.private_code_revision != data.expected_code_revision:
+        raise HTTPException(409, "Recipient code changed; reload")
+    if not recipient.private_code_revision and not get_settings().private_authoring_enabled:
+        raise HTTPException(403, "Private authoring is disabled")
+    _require_b64(data.wrapped_private_code, "wrapped_private_code", 2048)
+    if not 29 <= len(base64.b64decode(data.wrapped_private_code, validate=True)) <= 2048:
+        raise HTTPException(422, "Code escrow size invalid")
+    _exact_b64(data.private_code_check, "private_code_check", 28)
+    letters = (
+        db.query(VaultMessage)
+        .filter_by(vault_id=vault.id, recipient_id=recipient.id)
+        .order_by(VaultMessage.id)
+        .with_for_update()
+        .all()
+    )
+    if set(data.rewrapped_meks) != {int(m.id) for m in letters}:
+        raise HTTPException(409, "Private letters changed; reload")
+    for m in letters:
+        replacement = data.rewrapped_meks[int(m.id)]
+        if replacement.content_version != m.content_version:
+            raise HTTPException(409, "Private letter changed; reload")
+        _exact_b64(replacement.wrapped_mek, "rewrapped_mek", 60)
+        if m.code_revision != data.expected_code_revision:
+            raise HTTPException(409, "Private letter code revision changed; reload")
+    recipient.wrapped_private_code = data.wrapped_private_code
+    recipient.private_code_check = data.private_code_check
+    recipient.private_code_revision += 1
+    for row in letters:
+        m = cast(Any, row)
+        m.wrapped_mek = data.rewrapped_meks[int(m.id)].wrapped_mek
+        m.code_revision = recipient.private_code_revision
+    record_audit(
+        db,
+        vault.id,
+        "owner",
+        int(current_user.id),
+        "private_code.rotate",
+        {"recipient_id": recipient.id},
+    )
+    db.commit()
+    return {"code_revision": recipient.private_code_revision}
+
+
+class PrivateMessageRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+    material_revision: int = Field(..., ge=1)
+    recipient_id: int = Field(..., ge=1)
+    private_message_id: str = Field(..., min_length=32, max_length=32)
+    content_version: int = Field(..., ge=1)
+    code_revision: int = Field(..., ge=1)
+    ciphertext: str
+    wrapped_mek: str
+    crypto_version: Literal[2]
+    crypto_metadata: dict
+
+
+def _validate_private_message(data: PrivateMessageRequest) -> None:
+    if not re.fullmatch(r"[0-9a-f]{32}", data.private_message_id):
+        raise HTTPException(422, "Invalid private message ID")
+    _require_b64(data.ciphertext, "ciphertext", 1024 * 1024 + 16)
+    size = len(base64.b64decode(data.ciphertext, validate=True))
+    if size < 17:
+        raise HTTPException(422, "Private ciphertext too short")
+    _exact_b64(data.wrapped_mek, "wrapped_mek", 60)
+    if set(data.crypto_metadata) != {"iv"}:
+        raise HTTPException(422, "Private metadata must contain only iv")
+    _exact_b64(data.crypto_metadata["iv"], "iv", 12)
+
+
+@router.post("/private-messages", status_code=201)
+def create_private_message(
+    data: PrivateMessageRequest,
+    current_user: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    _validate_private_message(data)
+    if not get_settings().private_authoring_enabled:
+        raise HTTPException(403, "Private authoring is disabled")
+    if data.content_version != 1:
+        raise HTTPException(422, "Initial content version must be 1")
+    vault = cast(Any, _get_vault(db, current_user))
+    writable(db, vault, data.material_revision)
+    if not vault.wrapped_owner_key:
+        raise HTTPException(409, "Set up the owner key first")
+    recipient = (
+        db.query(Beneficiary)
+        .filter_by(id=data.recipient_id, vault_id=vault.id)
+        .with_for_update()
+        .first()
+    )
+    if not recipient or recipient.private_code_revision != data.code_revision:
+        raise HTTPException(409, "Recipient code changed; reload")
+    if (
+        db.query(VaultMessage.id).filter_by(vault_id=vault.id).count()
+        >= get_settings().max_messages_per_vault
+    ):
+        raise HTTPException(409, "Vault message limit reached")
+    message = VaultMessage(
+        vault_id=vault.id,
+        label="Private letter",
+        ciphertext=data.ciphertext,
+        wrapped_mek=data.wrapped_mek,
+        crypto_version=2,
+        crypto_metadata=json.dumps(data.crypto_metadata),
+        recipient_id=recipient.id,
+        private_message_id=data.private_message_id,
+        content_version=1,
+        code_revision=data.code_revision,
+    )
+    db.add(message)
+    record_audit(
+        db,
+        vault.id,
+        "owner",
+        int(current_user.id),
+        "private_message.create",
+        {"recipient_id": recipient.id},
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "Private message ID already exists") from exc
+    db.refresh(message)
+    return {"id": int(message.id)}
+
+
+@router.put("/private-messages/{message_id}")
+def update_private_message(
+    message_id: int,
+    data: PrivateMessageRequest,
+    current_user: User = Depends(require_owner),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    _validate_private_message(data)
+    if not get_settings().private_authoring_enabled:
+        raise HTTPException(403, "Private authoring is disabled")
+    refuse_after_password_reset(
+        db, int(current_user.id), datetime.now(UTC), "replace private letters"
+    )
+    vault = cast(Any, _get_vault(db, current_user))
+    writable(db, vault, data.material_revision)
+    recipient = (
+        db.query(Beneficiary)
+        .filter_by(id=data.recipient_id, vault_id=vault.id)
+        .with_for_update()
+        .first()
+    )
+    message = (
+        db.query(VaultMessage).filter_by(id=message_id, vault_id=vault.id).with_for_update().first()
+    )
+    if not message or message.crypto_version != 2:
+        raise HTTPException(404, "Private letter not found")
+    message = cast(Any, message)
+    if (
+        not recipient
+        or recipient.private_code_revision != data.code_revision
+        or message.code_revision != data.code_revision
+    ):
+        raise HTTPException(409, "Recipient code changed; reload")
+    if (
+        message.recipient_id != data.recipient_id
+        or message.private_message_id != data.private_message_id
+        or message.content_version + 1 != data.content_version
+    ):
+        raise HTTPException(409, "Private letter changed; reload")
+    message.ciphertext = data.ciphertext
+    message.wrapped_mek = data.wrapped_mek
+    message.crypto_metadata = json.dumps(data.crypto_metadata)
+    message.content_version = data.content_version
+    record_audit(
+        db,
+        vault.id,
+        "owner",
+        int(current_user.id),
+        "private_message.update",
+        {"recipient_id": recipient.id},
+    )
+    db.commit()
+    return {"id": message.id, "content_version": message.content_version}
 
 
 @router.get("/recovery-policy", response_model=RecoveryPolicyResponse)
@@ -578,9 +973,7 @@ def put_recovery_policy(
     Re-saving the identical policy is allowed (no-op).
     """
     vault = (
-        db.query(Vault)
-        .filter(Vault.user_id == current_user.id, Vault.is_primary.is_(True))
-        .first()
+        db.query(Vault).filter(Vault.user_id == current_user.id, Vault.is_primary.is_(True)).first()
     )
     if not vault:
         raise HTTPException(404, "Vault not found; start a recovery ceremony")

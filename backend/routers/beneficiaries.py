@@ -3,16 +3,18 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from config import get_settings
 from deps import get_db, require_owner
-from models import Beneficiary, User, Vault
+from models import Beneficiary, User, Vault, VaultMessage
 from services.audit import record_audit
 from services.auth import hash_token
+from services.recipient_access import may_use_invitation_after_release
 from services.sessions import revoke_beneficiary
-from services.trigger_service import lock_status
+from services.trigger_service import lock_status, refuse_after_password_reset
 
 router = APIRouter(
     prefix="/beneficiaries",
@@ -51,6 +53,9 @@ class BeneficiaryOut(BaseModel):
     invitation_sent_at: str | None
     invitation_accepted_at: str | None
     created_at: str
+    private_code_revision: int = 0
+    private_code_tested_revision: int = 0
+    private_message_count: int = 0
     model_config = {"from_attributes": True}
 
 
@@ -62,9 +67,7 @@ class BeneficiaryOut(BaseModel):
 def _get_vault(db: Session, current_user: User) -> Vault:
     """Get the vault for the current owner."""
     vault = (
-        db.query(Vault)
-        .filter(Vault.user_id == current_user.id, Vault.is_primary.is_(True))
-        .first()
+        db.query(Vault).filter(Vault.user_id == current_user.id, Vault.is_primary.is_(True)).first()
     )
     if not vault:
         raise HTTPException(status_code=404, detail="Vault not found")
@@ -103,7 +106,9 @@ def add_beneficiary(
     db: Session = Depends(get_db),
 ):
     vault = _get_vault(db, current_user)
-    lock_status(db, vault.id)
+    status_row = lock_status(db, vault.id)
+    if status_row.state == "triggered":
+        raise HTTPException(409, "Cannot add recipients after release")
     db.refresh(vault)
     # Check if beneficiary already exists for this vault
     existing = (
@@ -159,6 +164,12 @@ def list_beneficiaries(current_user: User = Depends(require_owner), db: Session 
         .order_by(Beneficiary.created_at.desc())
         .all()
     )
+    letters = {
+        recipient_id: count
+        for recipient_id, count in db.query(VaultMessage.recipient_id, func.count())
+        .filter(VaultMessage.vault_id == vault.id, VaultMessage.recipient_id.isnot(None))
+        .group_by(VaultMessage.recipient_id)
+    }
     return [
         BeneficiaryOut(
             id=r.id,
@@ -176,6 +187,9 @@ def list_beneficiaries(current_user: User = Depends(require_owner), db: Session 
             if r.invitation_accepted_at
             else None,
             created_at=r.created_at.isoformat() if r.created_at else "",
+            private_code_revision=int(r.private_code_revision),
+            private_code_tested_revision=int(r.private_code_tested_revision),
+            private_message_count=letters.get(r.id, 0),
         )
         for r in rows
     ]
@@ -188,7 +202,8 @@ def invite_beneficiary(
     from services.outbox import enqueue, event
 
     vault = _get_vault(db, current_user)
-    revision = lock_status(db, vault.id).version
+    status_row = lock_status(db, vault.id)
+    revision = status_row.version
     db.refresh(vault)
     beneficiary = (
         db.query(Beneficiary)
@@ -200,9 +215,11 @@ def invite_beneficiary(
     )
     if not beneficiary:
         raise HTTPException(404, "Beneficiary not found")
-    if beneficiary.invitation_status == "accepted":
+    if beneficiary.invitation_status in ("accepted", "late_claimed"):
         raise HTTPException(409, "Already accepted; beneficiary can request a sign-in link")
-    revoke_beneficiary(db, beneficiary)
+    if status_row.state == "triggered" and not may_use_invitation_after_release(db, beneficiary):
+        raise HTTPException(403, "Only release-roster recipients can be invited after release")
+    revoke_beneficiary(db, beneficiary, preserve_release_notice=status_row.state == "triggered")
     raw = _store_invitation(beneficiary)
     beneficiary.invitation_status = "sent"
     beneficiary.invitation_sent_at = datetime.now(UTC)
@@ -247,7 +264,9 @@ def update_beneficiary(
     db: Session = Depends(get_db),
 ):
     vault = _get_vault(db, current_user)
-    lock_status(db, vault.id)
+    status_row = lock_status(db, vault.id)
+    if status_row.state == "triggered" and "share_index" in data.model_fields_set:
+        raise HTTPException(409, "Cannot change recovery assignments after release")
     db.refresh(vault)
     beneficiary = (
         db.query(Beneficiary)
@@ -258,12 +277,19 @@ def update_beneficiary(
     )
     if not beneficiary:
         raise HTTPException(status_code=404, detail="Beneficiary not found")
+    new_email = str(data.email).strip().lower() if data.email is not None else beneficiary.email
+    if new_email != beneficiary.email or (
+        "share_index" in data.model_fields_set and data.share_index != beneficiary.share_index
+    ):
+        refuse_after_password_reset(
+            db, int(current_user.id), datetime.now(UTC), "change email addresses or shares"
+        )
     if data.name is not None:
         beneficiary.name = data.name
-    if data.email is not None and str(data.email).strip().lower() != beneficiary.email:
+    if new_email != beneficiary.email:
         revoke_beneficiary(db, beneficiary)
         beneficiary.contact_revision += 1
-        beneficiary.email = str(data.email).strip().lower()
+        beneficiary.email = new_email
         beneficiary.invitation_status = "pending"
         beneficiary.invitation_hash = None
         beneficiary.invitation_accepted_at = None
@@ -314,7 +340,9 @@ def assign_share(
 ):
     """Assign a Shamir share index (metadata only, never raw share values)."""
     vault = _get_vault(db, current_user)
-    lock_status(db, vault.id)
+    status_row = lock_status(db, vault.id)
+    if status_row.state == "triggered":
+        raise HTTPException(409, "Cannot change recovery assignments after release")
     db.refresh(vault)
     _check_share_in_range(vault, data.share_index)
     beneficiary = (
@@ -329,6 +357,10 @@ def assign_share(
     )
     if not beneficiary:
         raise HTTPException(status_code=404, detail="Beneficiary not found")
+    if data.share_index != beneficiary.share_index:
+        refuse_after_password_reset(
+            db, int(current_user.id), datetime.now(UTC), "change email addresses or shares"
+        )
     clash = (
         db.query(Beneficiary)
         .filter(
@@ -356,6 +388,7 @@ def assign_share(
 def delete_beneficiary(
     beneficiary_id: int, current_user: User = Depends(require_owner), db: Session = Depends(get_db)
 ):
+    refuse_after_password_reset(db, int(current_user.id), datetime.now(UTC), "remove people")
     vault = _get_vault(db, current_user)
     lock_status(db, vault.id)
     db.refresh(vault)
@@ -366,6 +399,14 @@ def delete_beneficiary(
     )
     if not entry:
         raise HTTPException(status_code=404, detail="Beneficiary not found")
+    if (
+        db.query(VaultMessage.id)
+        .filter(VaultMessage.vault_id == vault.id, VaultMessage.recipient_id == entry.id)
+        .first()
+    ):
+        raise HTTPException(
+            status_code=409, detail="Delete private letters before removing this recipient"
+        )
     revoke_beneficiary(db, entry)
     record_audit(db, vault.id, "owner", current_user.id, "beneficiary.delete", {})
     db.delete(entry)

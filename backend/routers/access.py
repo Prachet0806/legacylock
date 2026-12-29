@@ -10,9 +10,11 @@ This module handles:
 import json
 import secrets
 from datetime import UTC, datetime, timedelta
+from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from config import get_settings
@@ -22,6 +24,10 @@ from services.audit import record_audit
 from services.auth import (
     hash_token,
 )
+from services.recipient_access import may_use_invitation_after_release
+
+# FastAPI dependency declarations are evaluated by the framework.
+# ruff: noqa: B008
 
 # Public router — no auth required (for invitation acceptance)
 public_router = APIRouter(
@@ -132,7 +138,9 @@ class ShareAssignmentOut(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def accept_invitation(invitation_hash: str, response: Response, db: Session = Depends(get_db)):
+def accept_invitation(  # noqa: C901 - single-use invitation and late-claim transitions
+    invitation_hash: str, response: Response, db: Session = Depends(get_db)
+):
     """Beneficiary accepts invitation via email link (one-time, rotates hash)."""
     beneficiary = _find_by_invite(db, invitation_hash)
 
@@ -143,7 +151,7 @@ def accept_invitation(invitation_hash: str, response: Response, db: Session = De
     # All recipient mutations use vault -> recipient -> credential lock order.
     from services.trigger_service import lock_status
 
-    lock_status(db, beneficiary.vault_id)
+    status_row = lock_status(db, beneficiary.vault_id)
     beneficiary = (
         db.query(Beneficiary)
         .filter_by(id=beneficiary.id)
@@ -154,7 +162,7 @@ def accept_invitation(invitation_hash: str, response: Response, db: Session = De
     if beneficiary.invitation_hash != hash_token(invitation_hash):
         raise HTTPException(404, "Invalid or expired invitation")
 
-    if beneficiary.invitation_status == "accepted":
+    if beneficiary.invitation_status in ("accepted", "late_claimed"):
         raise HTTPException(status_code=409, detail="Invitation already accepted")
 
     if beneficiary.invitation_status == "expired":
@@ -176,6 +184,10 @@ def accept_invitation(invitation_hash: str, response: Response, db: Session = De
             db.commit()
             raise HTTPException(status_code=410, detail="Invitation has expired")
 
+    late_claim = status_row.state == "triggered"
+    # Changing the address clears the old invitation, so a link that still works is current.
+    if late_claim and not may_use_invitation_after_release(db, beneficiary):
+        raise HTTPException(403, "Recipient is not in the release roster")
     # Atomic single-use transition: concurrent accepts must not both succeed.
     # The conditional UPDATE only flips pending->accepted; rowcount 0 means
     # another request won the race (or status changed) — re-read for the
@@ -193,7 +205,7 @@ def accept_invitation(invitation_hash: str, response: Response, db: Session = De
         )
         .update(
             {
-                _Ben.invitation_status: "accepted",
+                _Ben.invitation_status: "late_claimed" if late_claim else "accepted",
                 _Ben.invitation_accepted_at: now,
                 _Ben.invitation_hash: hash_token(secrets.token_urlsafe(32)),
             },
@@ -203,7 +215,7 @@ def accept_invitation(invitation_hash: str, response: Response, db: Session = De
     db.flush()
     if not flipped:
         db.refresh(beneficiary)
-        if beneficiary.invitation_status == "accepted":
+        if beneficiary.invitation_status in ("accepted", "late_claimed"):
             raise HTTPException(status_code=409, detail="Invitation already accepted")
         raise HTTPException(status_code=404, detail="Invalid or expired invitation")
     db.refresh(beneficiary)
@@ -214,7 +226,14 @@ def accept_invitation(invitation_hash: str, response: Response, db: Session = De
     access_token, raw_refresh = issue(
         db, "beneficiary", beneficiary.id, vault.id, beneficiary.contact_revision
     )
-    record_audit(db, vault.id, "beneficiary", beneficiary.id, "invite.accept", {})
+    record_audit(
+        db,
+        vault.id,
+        "beneficiary",
+        beneficiary.id,
+        "invite.late_claim" if late_claim else "invite.accept",
+        {},
+    )
     db.commit()
 
     # Cookies carry both tokens; JSON carries none.
@@ -386,6 +405,11 @@ class RecoveryMessageMeta(BaseModel):
     label: str
     category: str | None = None
     created_at: str
+    crypto_version: int = 1
+    recipient_id: int | None = None
+    private_message_id: str | None = None
+    content_version: int | None = None
+    code_revision: int | None = None
 
 
 class RecoveryMessageDetail(BaseModel):
@@ -397,6 +421,56 @@ class RecoveryMessageDetail(BaseModel):
     crypto_version: int
     category: str | None = None
     created_at: str
+    recipient_id: int | None = None
+    private_message_id: str | None = None
+    content_version: int | None = None
+    code_revision: int | None = None
+    vault_id: int | None = None
+
+
+@router.get("/private-code-check")
+def get_private_code_check(
+    current_beneficiary: Beneficiary = Depends(require_beneficiary),
+) -> dict[str, object]:
+    """An authenticated recipient may test their code locally before release."""
+    return {
+        "vault_id": current_beneficiary.vault_id,
+        "recipient_id": current_beneficiary.id,
+        "code_revision": current_beneficiary.private_code_revision,
+        "private_code_check": current_beneficiary.private_code_check,
+    }
+
+
+class CodeTestedRequest(BaseModel):
+    code_revision: int = Field(..., ge=1)
+
+
+@router.post("/private-code-tested")
+def report_private_code_tested(
+    data: CodeTestedRequest,
+    current_beneficiary: Beneficiary = Depends(require_beneficiary),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    """Record the recipient's browser assertion, without sending a code or proof."""
+    from services.trigger_service import lock_status
+
+    lock_status(db, current_beneficiary.vault_id)
+    recipient = (
+        db.query(Beneficiary)
+        .filter_by(id=current_beneficiary.id, vault_id=current_beneficiary.vault_id)
+        .populate_existing()
+        .with_for_update()
+        .one()
+    )
+    recipient = cast(Any, recipient)
+    if recipient.private_code_revision != data.code_revision:
+        raise HTTPException(409, "Private code changed; test the current code")
+    recipient.private_code_tested_revision = data.code_revision
+    record_audit(
+        db, recipient.vault_id, "beneficiary", recipient.id, "private_code.test_reported", {}
+    )
+    db.commit()
+    return {"code_revision": data.code_revision}
 
 
 def _require_triggered(db: Session, vault_id: int) -> None:
@@ -409,6 +483,7 @@ def _require_triggered(db: Session, vault_id: int) -> None:
 def list_recovery_messages(
     before_id: int | None = Query(None, ge=1),
     limit: int = Query(50, ge=1, le=100),
+    kind: Literal["all", "shared", "private"] = "all",
     current_beneficiary: Beneficiary = Depends(require_beneficiary),
     db: Session = Depends(get_db),
 ):
@@ -421,9 +496,27 @@ def list_recovery_messages(
     _require_triggered(db, vault.id)
     rows = (
         db.query(
-            VaultMessage.id, VaultMessage.label, VaultMessage.category, VaultMessage.created_at
+            VaultMessage.id,
+            VaultMessage.label,
+            VaultMessage.category,
+            VaultMessage.created_at,
+            VaultMessage.crypto_version,
+            VaultMessage.recipient_id,
+            VaultMessage.private_message_id,
+            VaultMessage.content_version,
+            VaultMessage.code_revision,
         )
         .filter(VaultMessage.vault_id == vault.id)
+        .filter(
+            VaultMessage.crypto_version == 1
+            if kind == "shared"
+            else VaultMessage.recipient_id == current_beneficiary.id
+            if kind == "private"
+            else or_(
+                VaultMessage.crypto_version == 1,
+                VaultMessage.recipient_id == current_beneficiary.id,
+            )
+        )
         .filter(VaultMessage.id < before_id if before_id else True)
         .order_by(VaultMessage.id.desc())
         .limit(limit)
@@ -432,9 +525,18 @@ def list_recovery_messages(
     return [
         RecoveryMessageMeta(
             id=m.id,
-            label=m.label,
-            category=m.category,
+            label="Shared message"
+            if current_beneficiary.invitation_status == "late_claimed" and m.crypto_version == 1
+            else m.label,
+            category=None
+            if current_beneficiary.invitation_status == "late_claimed" and m.crypto_version == 1
+            else m.category,
             created_at=m.created_at.isoformat() if m.created_at else "",
+            crypto_version=m.crypto_version,
+            recipient_id=m.recipient_id,
+            private_message_id=m.private_message_id,
+            content_version=m.content_version,
+            code_revision=m.code_revision,
         )
         for m in rows
     ]
@@ -452,10 +554,17 @@ def get_recovery_message(
     message = (
         db.query(VaultMessage)
         .filter(VaultMessage.id == message_id, VaultMessage.vault_id == vault.id)
+        .filter(
+            or_(
+                VaultMessage.crypto_version == 1,
+                VaultMessage.recipient_id == current_beneficiary.id,
+            )
+        )
         .first()
     )
     if not message:
         raise HTTPException(status_code=404, detail="Message not found")
+    message = cast(Any, message)
     try:
         metadata = json.loads(message.crypto_metadata) if message.crypto_metadata else {}
     except Exception as exc:
@@ -464,13 +573,22 @@ def get_recovery_message(
         raise HTTPException(status_code=500, detail="Stored crypto metadata is corrupt")
     return RecoveryMessageDetail(
         id=message.id,
-        label=message.label,
+        label="Shared message"
+        if current_beneficiary.invitation_status == "late_claimed" and message.crypto_version == 1
+        else message.label,
         ciphertext=message.ciphertext,
         wrapped_mek=message.wrapped_mek,
         crypto_metadata=metadata,
         crypto_version=message.crypto_version,
-        category=message.category,
+        category=None
+        if current_beneficiary.invitation_status == "late_claimed" and message.crypto_version == 1
+        else message.category,
         created_at=message.created_at.isoformat() if message.created_at else "",
+        recipient_id=message.recipient_id,
+        private_message_id=message.private_message_id,
+        content_version=message.content_version,
+        code_revision=message.code_revision,
+        vault_id=message.vault_id,
     )
 
 

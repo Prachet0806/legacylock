@@ -25,7 +25,7 @@ import {bindVault, isUnlocked} from "../lib/crypto-session";
 import { useVault } from "../lib/store/vault-context";
 import { useToast } from "./toast";
 import { Spinner, StatusChip } from "./ui";
-import { VaultLockIndicator } from "./security";
+import { EmailReminder, VaultLockIndicator } from "./security";
 import { ApiError } from "../lib/api/transport";
 import { HomeLoading } from "./home-loading";
 
@@ -159,6 +159,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     pathname === "/verify-email" ||
     pathname === "/reset-password" ||
     pathname?.startsWith(PUBLIC_ACCESS_PREFIX);
+  const isRecoveryRoute = pathname === "/recovery" || pathname?.startsWith("/recovery/");
   // Explicit principal detection — no guessing from storage:
   // - owner session (GET /auth/me) admits every app route,
   // - beneficiary session (GET /access/status) admits /recovery only,
@@ -186,17 +187,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const expired = (event: Event) => {
       const principal = (event as CustomEvent<"owner" | "beneficiary">).detail;
-      if (principal !== (pathname === "/recovery" ? "beneficiary" : "owner")) return;
+      if (principal !== (isRecoveryRoute ? "beneficiary" : "owner")) return;
       verifiedSession.current = null;
       setAuthed(false);
-      router.replace(pathname === "/recovery" ? "/access/login" : "/");
+      router.replace(isRecoveryRoute ? "/access/login" : "/");
     };
     window.addEventListener("legacylock-session-expired", expired);
     return () => window.removeEventListener("legacylock-session-expired", expired);
-  }, [pathname, router]);
+  }, [isRecoveryRoute, router]);
   const [principal, setPrincipal] = useState<"owner" | "beneficiary">("owner");
   const previousPath = useRef(pathname);
-  const routePrincipal = pathname === "/recovery" ? "beneficiary" : "owner";
+  const routePrincipal = isRecoveryRoute ? "beneficiary" : "owner";
 
   useEffect(() => {
     const leavingSetup = previousPath.current === "/vault/setup" && pathname !== "/vault/setup";
@@ -256,12 +257,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           // Not a beneficiary either.
         }
       }
-      if (!cancelled) router.replace(pathname === "/recovery" ? "/access/login" : "/");
+      if (!cancelled) router.replace(isRecoveryRoute ? "/access/login" : "/");
     })();
     return () => {
       cancelled = true;
     };
-  }, [pathname, isPublic, routePrincipal, router, sessionVersion, lock]);
+  }, [pathname, isPublic, isRecoveryRoute, routePrincipal, router, sessionVersion, lock]);
 
   useEffect(() => {
     if (isPublic || !authed || principal !== "owner") {
@@ -456,6 +457,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
+        {principal === "owner" && <EmailReminder />}
         <div id="app-content">{children}</div>
 
         {/* Mobile bottom navigation */}

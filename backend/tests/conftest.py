@@ -21,6 +21,7 @@ os.environ["HEARTBEAT_CHECK_INTERVAL"] = "999999"
 os.environ["HEARTBEAT_ENABLED"] = "false"
 os.environ["REGISTRATION_INVITE_CODE"] = "test-invite-code-123"
 os.environ["RESEND_API_KEY"] = ""
+os.environ["PRIVATE_AUTHORING_ENABLED"] = "true"
 os.environ["EMAIL_VERIFICATION_TTL_HOURS"] = "24"
 # Use test RSA keys
 test_keys_dir = Path(__file__).parent.parent / "keys"

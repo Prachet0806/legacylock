@@ -1,9 +1,8 @@
 import { defineConfig } from "@playwright/test";
 
-// Browser-independent cryptography/session checks should not need a dev server
-// or a live backend. Keep this fast path separate from hosted journey tests.
+// Pure WebCrypto tests need no Next.js or API server.
 export default defineConfig({
   testDir: "./tests",
-  testMatch: "**/crypto.spec.ts",
+  testMatch: ["crypto.spec.ts", "private-crypto.spec.ts", "shamir_k_of_n.spec.ts"],
   workers: 1,
 });

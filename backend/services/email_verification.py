@@ -253,8 +253,10 @@ def reset_password(db: Session, raw: str, password_hash: str) -> bool:
         "password_reset_done",
         "LegacyLock - Your login password was changed",
         "Your LegacyLock login password was reset, and every device was signed out.\n\n"
-        f"To protect you, for {hours} hours nobody can release your vault by hand, delete messages "
-        "or shorten your check-in schedule. The schedule itself still runs as usual.\n\n"
+        f"To protect you, for {hours} hours nobody can release your vault by hand, delete or "
+        "replace messages, change your vault keys, private codes or recovery shares, remove your "
+        "trusted people or change their email addresses, or shorten your check-in schedule. "
+        "The schedule itself still runs as usual.\n\n"
         "If this was not you, secure your email account first, then set a new password at "
         f"{get_settings().frontend_origin()}/reset-password",
         RESET_RELEASE_WAIT,

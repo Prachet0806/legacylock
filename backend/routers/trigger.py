@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from config import get_settings
 from deps import get_db, require_owner
-from models import User, Vault, VaultStatus
+from models import ReleaseRecipient, User, Vault, VaultStatus
 from services.audit import record_audit
 from services.auth import verify_password
 from services.trigger_service import trigger_vault as _trigger_vault
@@ -159,6 +159,7 @@ def reset_status(
     )
     from services.outbox import cancel_warnings
 
+    db.query(ReleaseRecipient).filter_by(vault_id=vault.id).delete()
     cancel_warnings(db, vault.id)
     record_audit(db, vault.id, "owner", current_user.id, "vault.reset", {})
     db.commit()

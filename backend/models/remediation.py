@@ -17,7 +17,7 @@ from sqlalchemy import (
 from db import Base
 
 
-def now():
+def now() -> datetime:
     return datetime.now(UTC)
 
 
@@ -57,12 +57,28 @@ class BusinessEvent(Base):
     )
 
 
+class ReleaseRecipient(Base):
+    """Immutable release-time recipient snapshot, retained after recipient deletion."""
+
+    __tablename__ = "release_recipient"
+    vault_id = Column(Integer, ForeignKey("vault.id"), primary_key=True)
+    beneficiary_id = Column(Integer, primary_key=True)  # deliberately no beneficiary FK
+    recipient_instance_id = Column(String(32), nullable=False)
+    email = Column(String(320), nullable=False)
+    contact_revision = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=now)
+    __table_args__ = (
+        UniqueConstraint("vault_id", "recipient_instance_id", name="uq_release_recipient_identity"),
+    )
+
+
 class DeliveryJob(Base):
     __tablename__ = "delivery_job"
     id = Column(String(36), primary_key=True)
     event_id = Column(String(36), ForeignKey("business_event.id"), nullable=False, index=True)
     recipient_key = Column(String(100), nullable=False)
     beneficiary_id = Column(Integer, nullable=True, index=True)  # retain history after deletion
+    recipient_instance_id = Column(String(32), nullable=True)
     contact_revision = Column(Integer, nullable=True)
     channel = Column(String(10), nullable=False)
     payload = Column(Text, nullable=True)  # authenticated encryption, separate deployment key
@@ -121,6 +137,7 @@ class AuthChallenge(Base):
     __tablename__ = "auth_challenge"
     token_hash = Column(String(64), primary_key=True)
     beneficiary_id = Column(Integer, nullable=False, index=True)
+    recipient_instance_id = Column(String(32), nullable=True)
     contact_revision = Column(Integer, nullable=False)
     purpose = Column(String(30), nullable=False)
     auth_epoch = Column(String(100), nullable=False)
